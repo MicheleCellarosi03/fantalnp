@@ -24,6 +24,8 @@ const state = {
   searchQuery: "",
   statsSub: "giocatori",   // giocatori | coach | news
   statsSort: "fpt",        // fpt | prob | nome
+  statsTeam: "Tutte",      // Tutte | nome squadra
+  statsRole: "Tutti",      // Tutti | G | A | C
   newsCat: "Tutte",
   favOnly: false,
   module: localStorage.getItem("flnp_module") || "2-2-1",
@@ -714,22 +716,37 @@ function renderStats() {
   }
 
   const isCoach = state.statsSub === "coach";
+  const teams = getTeams();
   let list = state.players.filter(p => isCoach ? p.ruolo === "COACH" : p.ruolo !== "COACH");
   if (state.favOnly) list = list.filter(isFavPlayer);
+  if (state.statsTeam !== "Tutte") list = list.filter(p => p.squadra === state.statsTeam);
+  if (!isCoach && state.statsRole !== "Tutti") list = list.filter(p => p.ruolo === state.statsRole);
 
   list = [...list].sort((a, b) => {
-    if (state.statsSort === "forma") return (b.ultime_3 ?? b.media_fpt ?? -1) - (a.ultime_3 ?? a.media_fpt ?? -1);
     if (state.statsSort === "fpt") return (b.media_fpt ?? -1) - (a.media_fpt ?? -1);
     if (state.statsSort === "prob") return b.prob_gioco - a.prob_gioco;
     return a.nome.localeCompare(b.nome);
   });
 
   html += `
+    <div style="display:grid;grid-template-columns:${isCoach ? '1fr' : '1fr 1fr'};gap:8px;margin-bottom:10px;">
+      <select class="select" onchange="state.statsTeam=this.value;render()">
+        <option value="Tutte" ${state.statsTeam === 'Tutte' ? 'selected' : ''}>Squadra: Tutte</option>
+        ${teams.map(t => `<option value="${escapeAttr(t)}" ${state.statsTeam === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join("")}
+      </select>
+      ${!isCoach ? `
+        <select class="select" onchange="state.statsRole=this.value;render()">
+          <option value="Tutti" ${state.statsRole === 'Tutti' ? 'selected' : ''}>Ruolo: Tutti</option>
+          <option value="G" ${state.statsRole === 'G' ? 'selected' : ''}>Guardie (G)</option>
+          <option value="A" ${state.statsRole === 'A' ? 'selected' : ''}>Ali (A)</option>
+          <option value="C" ${state.statsRole === 'C' ? 'selected' : ''}>Centri (C)</option>
+        </select>
+      ` : ""}
+    </div>
     <div class="chips">
-      <button class="chip ${state.statsSort === 'fpt' ? 'active' : ''}" onclick="state.statsSort='fpt';render()">Media FPT</button>
-      <button class="chip ${state.statsSort === 'forma' ? 'active' : ''}" onclick="state.statsSort='forma';render()">📈 Forma (U3)</button>
+      <button class="chip ${state.statsSort === 'fpt' ? 'active' : ''}" onclick="state.statsSort='fpt';render()">FTP</button>
       <button class="chip ${state.statsSort === 'prob' ? 'active' : ''}" onclick="state.statsSort='prob';render()">% Impiego</button>
-      <button class="chip ${state.statsSort === 'nome' ? 'active' : ''}" onclick="state.statsSort='nome';render()">A-Z</button>
+      <button class="chip ${state.statsSort === 'nome' ? 'active' : ''}" onclick="state.statsSort='nome';render()">A - Z</button>
     </div>
     <div class="card">
       ${list.length ? list.map(p => renderPlayerRow(p, false)).join("") : '<div class="empty-box">Nessun dato trovato.</div>'}
