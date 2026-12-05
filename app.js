@@ -142,13 +142,17 @@ async function loadAllData(forceToast = false) {
 
     const news = rawNews
       .filter(r => r.titolo)
-      .map(r => ({
-        data: r.data || "",
-        squadra: r.squadra || "Serie A2",
-        categoria: r.categoria || "Infermeria",
-        titolo: r.titolo,
-        testo: r.testo || ""
-      }));
+      .map(r => {
+        const rawCat = (r.categoria || "").trim();
+        const categoria = (!rawCat || rawCat.toLowerCase() === "infermeria") ? "Generale" : rawCat;
+        return {
+          data: r.data || "",
+          squadra: r.squadra || "Serie A2",
+          categoria,
+          titolo: r.titolo,
+          testo: r.testo || ""
+        };
+      });
 
     state.players = players;
     state.matches = matches;
@@ -740,7 +744,7 @@ function renderStats() {
   `;
 
   if (state.statsSub === "news") {
-    const cats = ["Tutte", "Infortunio", "Mercato"];
+    const cats = ["Tutte", "Generale", "Infortunio", "Mercato"];
     let list = state.news;
     if (state.newsCat !== "Tutte") list = list.filter(n => n.categoria === state.newsCat);
     if (state.favOnly) list = list.filter(n => state.favTeams.has(n.squadra));
@@ -757,7 +761,7 @@ function renderStats() {
       html += list.map(n => `
         <div class="card">
           <div class="card-header" style="margin-bottom:6px;">
-            <span class="badge ${n.categoria === 'Infortunio' || n.categoria === 'Infermeria' ? 'b-OUT' : 'b-COACH'}">${escapeHtml(n.categoria)}</span>
+            <span class="badge ${n.categoria === 'Infortunio' ? 'b-OUT' : (n.categoria === 'Mercato' ? 'b-COACH' : 'b-role')}">${escapeHtml(n.categoria)}</span>
             <span class="p-sub">${escapeHtml(n.squadra)} • ${escapeHtml(n.data)}</span>
           </div>
           <div style="font-size:14px;font-weight:800;margin-bottom:4px;">${escapeHtml(n.titolo)}</div>
