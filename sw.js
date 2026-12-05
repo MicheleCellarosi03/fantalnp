@@ -1,7 +1,9 @@
-const CACHE_NAME = 'fantalnp-a2-v1';
+const CACHE_NAME = 'fantalnp-a2-v2';
 const APP_SHELL = [
   './',
   './index.html',
+  './style.css',
+  './app.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'

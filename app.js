@@ -1,0 +1,875 @@
+// =========================================================================
+// LINK CSV UFFICIALI PREIMPOSTATI (Google Fogli Serie A2 2026/27)
+// =========================================================================
+const DEFAULT_URLS = {
+  giocatori: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=356367337&single=true&output=csv",
+  partite: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=1560983750&single=true&output=csv",
+  notizie: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=1650409017&single=true&output=csv"
+};
+
+const MODULES = {
+  "2-2-1": { G: 2, A: 2, C: 1 },
+  "1-2-2": { G: 1, A: 2, C: 2 },
+  "2-1-2": { G: 2, A: 1, C: 2 },
+  "3-1-1": { G: 3, A: 1, C: 1 },
+  "1-3-1": { G: 1, A: 3, C: 1 }
+};
+
+// Stato locale (salvato sul dispositivo, zero registrazione)
+const state = {
+  tab: "giornata",
+  rosterSub: "infermeria", // infermeria | squadre
+  injuryFilter: "ALL",     // ALL | OUT | GTD
+  selectedTeam: "Tutte",
+  searchQuery: "",
+  statsSub: "giocatori",   // giocatori | coach | news
+  statsSort: "fpt",        // fpt | prob | nome
+  newsCat: "Tutte",
+  favOnly: false,
+  module: localStorage.getItem("flnp_module") || "2-2-1",
+  includeCoach: localStorage.getItem("flnp_coach") !== "false",
+  idealSeed: Math.floor(Math.random() * 10000),
+  lockedIds: JSON.parse(localStorage.getItem("flnp_locked") || "[]"),
+  favPlayers: new Set(JSON.parse(localStorage.getItem("flnp_fav_p") || "[]")),
+  favTeams: new Set(JSON.parse(localStorage.getItem("flnp_fav_t") || "[]")),
+  urls: JSON.parse(localStorage.getItem("flnp_urls") || "null") || { ...DEFAULT_URLS },
+  players: [],
+  matches: [],
+  news: [],
+  lastSync: null
+};
+
+// Parser CSV robusto (gestisce virgole dentro virgolette e a capo \r\n)
+function parseCSV(text) {
+  const rows = [];
+  let row = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') { cur += '"'; i++; }
+      else if (ch === '"') { inQuotes = false; }
+      else { cur += ch; }
+    } else {
+      if (ch === '"') { inQuotes = true; }
+      else if (ch === ',') { row.push(cur.trim()); cur = ""; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && next === '\n') i++;
+        row.push(cur.trim());
+        if (row.some(cell => cell !== "")) rows.push(row);
+        row = [];
+        cur = "";
+      } else { cur += ch; }
+    }
+  }
+  if (cur.length > 0 || row.length > 0) {
+    row.push(cur.trim());
+    if (row.some(cell => cell !== "")) rows.push(row);
+  }
+  if (rows.length < 2) return [];
+  const headers = rows[0].map(h => h.toLowerCase().trim());
+  return rows.slice(1).map(r => {
+    const obj = {};
+    headers.forEach((h, idx) => { obj[h] = (r[idx] || "").trim(); });
+    return obj;
+  });
+}
+
+function parseNum(val, fallback = 0) {
+  if (val === undefined || val === null || val === "") return fallback;
+  const n = parseFloat(String(val).replace(",", "."));
+  return isNaN(n) ? fallback : n;
+}
+
+async function fetchCSV(url) {
+  if (!url) return [];
+  const sep = url.includes("?") ? "&" : "?";
+  const res = await fetch(`${url}${sep}_t=${Date.now()}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const txt = await res.text();
+  return parseCSV(txt);
+}
+
+async function loadAllData(forceToast = false) {
+  const syncText = document.getElementById("syncText");
+  const liveDot = document.getElementById("liveDot");
+  syncText.textContent = "Aggiornamento dati in corso...";
+
+  try {
+    const [rawPlayers, rawMatches, rawNews] = await Promise.all([
+      fetchCSV(state.urls.giocatori),
+      fetchCSV(state.urls.partite).catch(() => []),
+      fetchCSV(state.urls.notizie).catch(() => [])
+    ]);
+
+    const players = rawPlayers
+      .filter(r => r.nome && r.squadra)
+      .map(r => {
+        const statoRaw = (r.stato || "TIT").toUpperCase();
+        const stato = ["TIT", "GTD", "OUT"].includes(statoRaw) ? statoRaw : "TIT";
+        const defaultProb = stato === "OUT" ? 0 : (stato === "GTD" ? 50 : 100);
+        return {
+          id: r.id || (r.squadra + "_" + r.nome).toLowerCase().replace(/\s+/g, "_"),
+          nome: r.nome,
+          squadra: r.squadra,
+          ruolo: (r.ruolo || "G").toUpperCase(),
+          media_fpt: parseNum(r.media_fpt, null),
+          ultime_3: parseNum(r.ultime_3 || r.fpt_ultime || r.forma, null),
+          crediti: parseNum(r.crediti || r.cr, null),
+          stato,
+          prob_gioco: parseNum(r.prob_gioco, defaultProb),
+          note_fisiche: r.note_fisiche || ""
+        };
+      });
+
+    const matches = rawMatches
+      .filter(r => r.casa && r.trasferta)
+      .map(r => ({
+        id: r.id_partita || (r.casa + "_" + r.trasferta),
+        data_ora: r.data_ora || "Prossimo turno",
+        casa: r.casa,
+        trasferta: r.trasferta,
+        quintetto_casa: (r.quintetto_casa || "").split(",").map(s => s.trim()).filter(Boolean),
+        quintetto_trasferta: (r.quintetto_trasferta || "").split(",").map(s => s.trim()).filter(Boolean)
+      }));
+
+    const news = rawNews
+      .filter(r => r.titolo)
+      .map(r => ({
+        data: r.data || "",
+        squadra: r.squadra || "Serie A2",
+        categoria: r.categoria || "Infermeria",
+        titolo: r.titolo,
+        testo: r.testo || ""
+      }));
+
+    state.players = players;
+    state.matches = matches;
+    state.news = news;
+    state.lastSync = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+
+    localStorage.setItem("flnp_cache_v1", JSON.stringify({
+      players, matches, news, lastSync: state.lastSync
+    }));
+
+    liveDot.style.background = "var(--green)";
+    syncText.textContent = `Live Google Fogli • ${players.length} profili • Agg. ${state.lastSync}`;
+  } catch (err) {
+    const cached = localStorage.getItem("flnp_cache_v1");
+    if (cached) {
+      const c = JSON.parse(cached);
+      state.players = c.players || [];
+      state.matches = c.matches || [];
+      state.news = c.news || [];
+      state.lastSync = c.lastSync || "--:--";
+      liveDot.style.background = "var(--yellow)";
+      syncText.textContent = `Modalità offline (ultimo agg. ${state.lastSync})`;
+    } else {
+      liveDot.style.background = "var(--red)";
+      syncText.textContent = "Errore di connessione al Google Foglio. Tocca Aggiorna.";
+    }
+  }
+  render();
+}
+
+// Preferiti in locale
+function saveFavs() {
+  localStorage.setItem("flnp_fav_p", JSON.stringify([...state.favPlayers]));
+  localStorage.setItem("flnp_fav_t", JSON.stringify([...state.favTeams]));
+}
+function toggleFavPlayer(id, ev) {
+  if (ev) ev.stopPropagation();
+  if (state.favPlayers.has(id)) state.favPlayers.delete(id);
+  else state.favPlayers.add(id);
+  saveFavs();
+  render();
+}
+function toggleFavTeam(team, ev) {
+  if (ev) ev.stopPropagation();
+  if (state.favTeams.has(team)) state.favTeams.delete(team);
+  else state.favTeams.add(team);
+  saveFavs();
+  render();
+}
+function toggleFavOnly() {
+  state.favOnly = !state.favOnly;
+  document.getElementById("favFilterBtn").classList.toggle("active", state.favOnly);
+  render();
+}
+
+function isFavPlayer(p) {
+  return state.favPlayers.has(p.id) || state.favTeams.has(p.squadra);
+}
+
+function getTeams() {
+  return [...new Set(state.players.map(p => p.squadra))].sort();
+}
+
+// Hash deterministico per variare le scelte senza mai bloccarsi sull'ordine alfabetico
+function seededJitter(str, seed) {
+  let h = (seed || 1) * 2654435761;
+  for (let i = 0; i < str.length; i++) {
+    h = Math.imul(h ^ str.charCodeAt(i), 2246822519);
+  }
+  return ((h >>> 0) % 1000) / 1000; // 0.000 .. 0.999
+}
+
+// Calcolo punteggio prestazione attesa (TOP)
+function expectedScore(p) {
+  if (p.stato === "OUT") return -999;
+  const baseFpt = p.media_fpt !== null ? p.media_fpt : 10.0;
+  const recentBoost = (p.ultime_3 !== null && p.media_fpt !== null)
+    ? (p.ultime_3 - p.media_fpt) * 0.45
+    : (p.ultime_3 !== null ? (p.ultime_3 - 10) * 0.35 : 0);
+  const probFactor = Math.max(0.25, (p.prob_gioco || 0) / 100);
+  const statusPenalty = p.stato === "GTD" ? 0.80 : 1.0;
+  const favBoost = state.favPlayers.has(p.id) ? 0.35 : 0;
+  return +((baseFpt + recentBoost) * probFactor * statusPenalty + favBoost).toFixed(2);
+}
+
+// Calcolo punteggio SCOMMESSA (basso costo / fascia media + forma recente in crescita)
+function betScore(p, roleAvgFpt, roleAvgCrediti) {
+  if (p.stato === "OUT") return -999;
+  const probFactor = Math.max(0.25, (p.prob_gioco || 0) / 100);
+  const statusPenalty = p.stato === "GTD" ? 0.78 : 1.0;
+
+  // Bonus se costa pochi crediti (quando presenti) oppure se è sotto la fascia dei super-top
+  let valueBonus = 1.0;
+  if (p.crediti !== null && roleAvgCrediti > 0) {
+    valueBonus = p.crediti <= roleAvgCrediti ? 1.35 : 0.75;
+  } else if (p.media_fpt !== null && roleAvgFpt > 0) {
+    // Premia giocatori di fascia medio-bassa / media (non i più cari/forti assoluti)
+    const ratio = p.media_fpt / roleAvgFpt;
+    valueBonus = (ratio >= 0.65 && ratio <= 1.12) ? 1.35 : 0.80;
+  }
+
+  // Bonus forma recente (ultime partite sopra la media)
+  let formBonus = 0;
+  if (p.ultime_3 !== null) {
+    const base = p.media_fpt !== null ? p.media_fpt : roleAvgFpt;
+    formBonus = Math.max(0, (p.ultime_3 - base) * 1.2) + p.ultime_3 * 0.25;
+  } else if (p.media_fpt !== null) {
+    formBonus = p.media_fpt * 0.35;
+  } else {
+    formBonus = 4.0;
+  }
+
+  const jitter = seededJitter(p.id + "_bet", state.idealSeed) * 2.4;
+  return +((formBonus * valueBonus + jitter) * probFactor * statusPenalty).toFixed(2);
+}
+
+function regenerateIdeal() {
+  state.idealSeed = (state.idealSeed + 137) % 99991;
+  render();
+}
+
+function computeIdealLineup() {
+  const req = MODULES[state.module] || MODULES["2-2-1"];
+  const avail = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
+  const hasStats = avail.some(p => p.media_fpt !== null || p.ultime_3 !== null);
+
+  // Medie per ruolo (per distinguere TOP vs SCOMMESSE)
+  const roleStats = {};
+  ["G", "A", "C"].forEach(role => {
+    const list = avail.filter(p => p.ruolo === role);
+    const fpts = list.map(p => p.media_fpt).filter(v => v !== null);
+    const creds = list.map(p => p.crediti).filter(v => v !== null);
+    roleStats[role] = {
+      avgFpt: fpts.length ? fpts.reduce((a, b) => a + b, 0) / fpts.length : 10.0,
+      avgCred: creds.length ? creds.reduce((a, b) => a + b, 0) / creds.length : 0
+    };
+  });
+
+  const locked = state.lockedIds
+    .map(id => avail.find(p => p.id === id))
+    .filter(Boolean);
+
+  const picked = [];
+  const usedTeams = new Set();
+  const counts = { G: 0, A: 0, C: 0 };
+
+  // 1. Inserisci prima eventuali giocatori bloccati dall'utente
+  locked.forEach(p => {
+    if (counts[p.ruolo] < req[p.ruolo]) {
+      picked.push({ ...p, locked: true, tier: "TOP", exp: expectedScore(p) });
+      counts[p.ruolo]++;
+      usedTeams.add(p.squadra);
+    }
+  });
+
+  // 2. Costruisci gli slot rimanenti bilanciando 3 TOP + 2 SCOMMESSE (sempre 5 squadre diverse!)
+  const remainingSlots = [];
+  ["G", "A", "C"].forEach(role => {
+    const needed = req[role] - counts[role];
+    for (let i = 0; i < needed; i++) remainingSlots.push(role);
+  });
+
+  // Assegna 2 slot come SCOMMESSA e i restanti come TOP
+  const targetBets = Math.min(2, remainingSlots.length);
+  const slotTiers = remainingSlots.map((role, idx) => ({
+    role,
+    tier: idx >= remainingSlots.length - targetBets ? "SCOMMESSA" : "TOP"
+  }));
+
+  slotTiers.forEach(({ role, tier }) => {
+    const rs = roleStats[role] || { avgFpt: 10, avgCred: 0 };
+    const pool = avail.filter(p =>
+      p.ruolo === role &&
+      !picked.some(x => x.id === p.id) &&
+      !usedTeams.has(p.squadra)
+    );
+    // Fallback solo se non ci sono più squadre diverse disponibili
+    const candidatesRaw = pool.length > 0
+      ? pool
+      : avail.filter(p => p.ruolo === role && !picked.some(x => x.id === p.id));
+
+    if (candidatesRaw.length === 0) return;
+
+    let chosen;
+    if (tier === "TOP") {
+      const scored = candidatesRaw.map(p => ({
+        ...p,
+        locked: false,
+        tier: "TOP",
+        exp: expectedScore(p),
+        rankScore: expectedScore(p) + seededJitter(p.id + "_top", state.idealSeed) * (hasStats ? 1.8 : 6.0)
+      })).sort((a, b) => b.rankScore - a.rankScore);
+      chosen = scored[0];
+    } else {
+      const scored = candidatesRaw.map(p => ({
+        ...p,
+        locked: false,
+        tier: "SCOMMESSA",
+        exp: expectedScore(p),
+        rankScore: betScore(p, rs.avgFpt, rs.avgCred)
+      })).sort((a, b) => b.rankScore - a.rankScore);
+      chosen = scored[0];
+    }
+
+    if (chosen) {
+      picked.push(chosen);
+      usedTeams.add(chosen.squadra);
+    }
+  });
+
+  // Capitano = miglior giocatore TOP nel quintetto
+  let capId = null;
+  if (picked.length > 0) {
+    const tops = picked.filter(p => p.tier === "TOP");
+    const bestPool = tops.length ? tops : picked;
+    const best = [...bestPool].sort((a, b) => b.exp - a.exp)[0];
+    capId = best.id;
+  }
+
+  // Miglior coach disponibile (varia se media_fpt è vuota, evita di fissarsi su Avellino)
+  let bestCoach = null;
+  if (state.includeCoach) {
+    const coaches = state.players
+      .filter(p => p.ruolo === "COACH" && p.stato !== "OUT")
+      .map(c => ({
+        ...c,
+        exp: expectedScore(c),
+        rankScore: expectedScore(c) + seededJitter(c.id + "_coach", state.idealSeed) * (hasStats ? 1.2 : 6.0)
+      }))
+      .sort((a, b) => b.rankScore - a.rankScore);
+    bestCoach = coaches[0] || null;
+  }
+
+  return { picked, capId, bestCoach, hasStats };
+}
+
+// Trova un giocatore dal cognome nel quintetto partita
+function matchPlayerBySurname(team, surname) {
+  const s = surname.toLowerCase();
+  return state.players.find(p => p.squadra === team && p.nome.toLowerCase().includes(s));
+}
+
+// =========================================================================
+// RENDERING DELLE 4 TAB
+// =========================================================================
+function setTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll(".nav-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function render() {
+  const root = document.getElementById("appContent");
+  if (state.tab === "giornata") root.innerHTML = renderGiornata();
+  else if (state.tab === "roster") root.innerHTML = renderRoster();
+  else if (state.tab === "consigliere") root.innerHTML = renderConsigliere();
+  else if (state.tab === "stats") root.innerHTML = renderStats();
+}
+
+function renderGiornata() {
+  let matches = state.matches;
+  if (state.favOnly) {
+    matches = matches.filter(m => state.favTeams.has(m.casa) || state.favTeams.has(m.trasferta));
+  }
+
+  const outCount = state.players.filter(p => p.stato === "OUT").length;
+  const gtdCount = state.players.filter(p => p.stato === "GTD").length;
+  const teamCount = getTeams().length;
+
+  let html = `
+    <div class="summary-grid">
+      <div class="stat-box"><div class="stat-val">${teamCount}</div><div class="stat-lbl">Squadre A2</div></div>
+      <div class="stat-box"><div class="stat-val" style="color:var(--red)">${outCount}</div><div class="stat-lbl">Infortunati OUT</div></div>
+      <div class="stat-box"><div class="stat-val" style="color:var(--yellow)">${gtdCount}</div><div class="stat-lbl">In dubbio GTD</div></div>
+    </div>
+  `;
+
+  if (matches.length === 0) {
+    html += `
+      <div class="card empty-box">
+        <div style="font-size:28px;margin-bottom:8px;">📅</div>
+        <strong>Nessuna partita presente nella scheda "Partite"</strong>
+        <p style="margin:6px 0 0;">Inserisci le sfide della prossima giornata nella scheda <em>Partite</em> del tuo Google Foglio per visualizzare qui orari e probabili quintetti iniziali.</p>
+      </div>
+    `;
+    return html;
+  }
+
+  matches.forEach(m => {
+    const renderSide = (team, names) => {
+      if (!names.length) return `<div class="p-sub">Quintetto in attesa</div>`;
+      return names.map(n => {
+        const p = matchPlayerBySurname(team, n);
+        const st = p ? p.stato : "TIT";
+        const role = p ? p.ruolo : "";
+        const onclick = p ? `onclick="openPlayerModal('${p.id}')"` : "";
+        return `
+          <div class="q-player" ${onclick} style="${p ? 'cursor:pointer' : ''}">
+            <span>${role ? `<strong style="color:var(--muted)">${role}</strong> ` : ""}${escapeHtml(n)}</span>
+            <span class="badge b-${st}">${st}</span>
+          </div>
+        `;
+      }).join("");
+    };
+
+    html += `
+      <div class="card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <span class="badge b-role">⏰ ${escapeHtml(m.data_ora)}</span>
+          <span class="p-sub">Probabili Quintetti</span>
+        </div>
+        <div class="match-teams">
+          <div class="m-team">
+            <button class="fav-star ${state.favTeams.has(m.casa) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(m.casa)}', event)">★</button>
+            ${escapeHtml(m.casa)}
+          </div>
+          <div class="m-vs">VS</div>
+          <div class="m-team right">
+            ${escapeHtml(m.trasferta)}
+            <button class="fav-star ${state.favTeams.has(m.trasferta) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(m.trasferta)}', event)">★</button>
+          </div>
+        </div>
+        <div class="quintetto-grid">
+          <div class="q-col">
+            <h4>${escapeHtml(m.casa)}</h4>
+            ${renderSide(m.casa, m.quintetto_casa)}
+          </div>
+          <div class="q-col">
+            <h4>${escapeHtml(m.trasferta)}</h4>
+            ${renderSide(m.trasferta, m.quintetto_trasferta)}
+          </div>
+        </div>
+      </div>
+    `;
+  });
+
+  return html;
+}
+
+function renderRoster() {
+  const teams = getTeams();
+  let html = `
+    <div class="seg">
+      <button class="${state.rosterSub === 'infermeria' ? 'active' : ''}" onclick="state.rosterSub='infermeria';render()">🏥 Infermeria (OUT / GTD)</button>
+      <button class="${state.rosterSub === 'squadre' ? 'active' : ''}" onclick="state.rosterSub='squadre';render()">📋 Roster Ufficiali</button>
+    </div>
+  `;
+
+  if (state.rosterSub === "infermeria") {
+    let list = state.players.filter(p => p.stato === "OUT" || p.stato === "GTD");
+    if (state.injuryFilter !== "ALL") list = list.filter(p => p.stato === state.injuryFilter);
+    if (state.favOnly) list = list.filter(isFavPlayer);
+
+    html += `
+      <div class="chips">
+        <button class="chip ${state.injuryFilter === 'ALL' ? 'active' : ''}" onclick="state.injuryFilter='ALL';render()">Tutti (${state.players.filter(p => p.stato !== 'TIT').length})</button>
+        <button class="chip ${state.injuryFilter === 'OUT' ? 'active' : ''}" onclick="state.injuryFilter='OUT';render()">🔴 Solo OUT (${state.players.filter(p => p.stato === 'OUT').length})</button>
+        <button class="chip ${state.injuryFilter === 'GTD' ? 'active' : ''}" onclick="state.injuryFilter='GTD';render()">🟡 Solo GTD (${state.players.filter(p => p.stato === 'GTD').length})</button>
+      </div>
+      <div class="card">
+    `;
+
+    if (list.length === 0) {
+      html += `<div class="empty-box">Nessun giocatore segnalato in infermeria con i filtri attuali.</div>`;
+    } else {
+      html += list.map(p => renderPlayerRow(p, true)).join("");
+    }
+    html += `</div>`;
+    return html;
+  }
+
+  // Roster ufficiali per squadra
+  html += `
+    <input class="input" style="margin-bottom:10px;" placeholder="Cerca giocatore o allenatore..." value="${escapeAttr(state.searchQuery)}" oninput="state.searchQuery=this.value;render()" />
+    <div class="chips">
+      <button class="chip ${state.selectedTeam === 'Tutte' ? 'active' : ''}" onclick="state.selectedTeam='Tutte';render()">Tutte (${teams.length})</button>
+      ${teams.map(t => `
+        <button class="chip ${state.selectedTeam === t ? 'active' : ''}" onclick="state.selectedTeam='${escapeAttr(t)}';render()">
+          ${state.favTeams.has(t) ? '★ ' : ''}${escapeHtml(t)}
+        </button>
+      `).join("")}
+    </div>
+  `;
+
+  let filtered = state.players;
+  if (state.selectedTeam !== "Tutte") filtered = filtered.filter(p => p.squadra === state.selectedTeam);
+  if (state.favOnly) filtered = filtered.filter(isFavPlayer);
+  if (state.searchQuery.trim()) {
+    const q = state.searchQuery.trim().toLowerCase();
+    filtered = filtered.filter(p => p.nome.toLowerCase().includes(q) || p.squadra.toLowerCase().includes(q));
+  }
+
+  // Raggruppa per squadra
+  const byTeam = {};
+  filtered.forEach(p => {
+    if (!byTeam[p.squadra]) byTeam[p.squadra] = [];
+    byTeam[p.squadra].push(p);
+  });
+
+  const teamNames = Object.keys(byTeam).sort();
+  if (teamNames.length === 0) {
+    html += `<div class="card empty-box">Nessun giocatore trovato.</div>`;
+    return html;
+  }
+
+  teamNames.forEach(t => {
+    const roster = byTeam[t];
+    html += `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">${escapeHtml(t)} <span class="p-sub">(${roster.length})</span></div>
+          <button class="fav-star ${state.favTeams.has(t) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(t)}', event)" title="Squadra preferita">★</button>
+        </div>
+        ${roster.map(p => renderPlayerRow(p, false)).join("")}
+      </div>
+    `;
+  });
+
+  return html;
+}
+
+function renderConsigliere() {
+  const { picked, capId, bestCoach, hasStats } = computeIdealLineup();
+  const avail = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
+  const guards = picked.filter(p => p.ruolo === "G");
+  const forwards = picked.filter(p => p.ruolo === "A");
+  const centers = picked.filter(p => p.ruolo === "C");
+
+  const uniqueTeams = new Set(picked.map(p => p.squadra)).size;
+  const hasCredits = picked.some(p => p.crediti !== null);
+  const totalCredits = picked.reduce((acc, p) => acc + (p.crediti || 0), 0);
+
+  const renderSlot = (p) => {
+    const isCap = p.id === capId;
+    const isBet = p.tier === "SCOMMESSA";
+    const trendUp = (p.ultime_3 !== null && p.media_fpt !== null && p.ultime_3 > p.media_fpt + 1);
+    const statLabel = p.ultime_3 !== null
+      ? `${trendUp ? '📈 ' : ''}U3: ${p.ultime_3.toFixed(1)} FPT`
+      : (p.media_fpt !== null ? `${p.media_fpt.toFixed(1)} FPT` : `${p.prob_gioco}% impiego`);
+    const credLabel = p.crediti !== null ? ` • ${p.crediti} CR` : "";
+    return `
+      <div class="court-slot ${isCap ? 'cap' : ''}" onclick="openPlayerModal('${p.id}')">
+        ${isCap ? `<div class="cap-tag">CAP x2</div>` : ""}
+        <div style="font-size:11px;color:var(--muted);font-weight:700;">${p.ruolo} • ${escapeHtml(p.squadra)}</div>
+        <div style="font-size:13px;font-weight:800;margin:2px 0;">${escapeHtml(p.nome)}</div>
+        <div style="font-size:11px;color:var(--accent);font-weight:800;">${statLabel}${credLabel}</div>
+        <div>
+          <span class="tier-tag ${isBet ? 'tier-bet' : 'tier-top'}">${isBet ? '💎 SCOMMESSA' : '🔥 TOP'}</span>
+        </div>
+        ${p.locked ? `<div style="font-size:10px;color:var(--blue);margin-top:2px;">🔒 Nel tuo roster</div>` : ""}
+      </div>
+    `;
+  };
+
+  const lockedPlayers = state.lockedIds.map(id => state.players.find(p => p.id === id)).filter(Boolean);
+
+  return `
+    <div class="card">
+      <div class="card-title" style="margin-bottom:4px;">⭐ Quintetto Ideale Bilanciato</div>
+      <p style="margin:0 0 12px;font-size:12px;color:var(--muted);">
+        Combina <strong>3 giocatori TOP</strong> e <strong>2 Scommesse</strong> pescando da <strong>5 squadre diverse</strong> di Serie A2, escludendo gli OUT e pesando forma recente e probabilità di impiego.
+      </p>
+
+      <label class="form-label">Scegli il modulo</label>
+      <div class="chips" style="margin-bottom:8px;">
+        ${Object.keys(MODULES).map(mod => `
+          <button class="chip ${state.module === mod ? 'active' : ''}" onclick="setModule('${mod}')">${mod}</button>
+        `).join("")}
+      </div>
+
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;margin:8px 0 12px;cursor:pointer;">
+        <input type="checkbox" ${state.includeCoach ? "checked" : ""} onchange="setIncludeCoach(this.checked)" />
+        Includi anche l'Allenatore consigliato
+      </label>
+
+      <label class="form-label">Blocca giocatori già presenti nel tuo roster (opzionale)</label>
+      <select class="select" onchange="addLockedPlayer(this.value); this.value='';">
+        <option value="">+ Aggiungi un giocatore da mantenere...</option>
+        ${avail.sort((a,b) => a.nome.localeCompare(b.nome)).map(p => `
+          <option value="${p.id}">${escapeHtml(p.nome)} (${p.ruolo} - ${escapeHtml(p.squadra)})</option>
+        `).join("")}
+      </select>
+
+      <div style="margin-top:6px;">
+        ${lockedPlayers.map(p => `
+          <span class="locked-chip">
+            🔒 ${escapeHtml(p.nome)} (${p.ruolo})
+            <button onclick="removeLockedPlayer('${p.id}')">✕</button>
+          </span>
+        `).join("")}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Campo Ideale (${state.module})</div>
+          <div class="p-sub">3 Top + 2 Scommesse • ${uniqueTeams} squadre${hasCredits ? ` • ${totalCredits} CR tot` : ''}</div>
+        </div>
+        <button class="icon-btn" onclick="regenerateIdeal()" style="height:32px;font-size:12px;">↻ Nuova proposta</button>
+      </div>
+
+      ${!hasStats ? `
+        <div style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:10px;padding:8px 10px;font-size:11px;color:#bae6fd;margin-bottom:10px;">
+          💡 Nel Google Foglio la colonna <strong>media_fpt</strong> è ancora vuota: l'algoritmo bilancia comunque 5 squadre diverse tra i giocatori disponibili. Appena inserisci le medie (o la colonna opzionale <em>ultime_3</em>), le scommesse si baseranno anche sul trend delle ultime gare.
+        </div>
+      ` : ""}
+
+      <div class="court">
+        <div class="court-row">${centers.map(renderSlot).join("")}</div>
+        <div class="court-row">${forwards.map(renderSlot).join("")}</div>
+        <div class="court-row">${guards.map(renderSlot).join("")}</div>
+      </div>
+
+      ${bestCoach ? `
+        <div style="margin-top:12px;padding:10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <span class="badge b-COACH">COACH</span>
+            <strong style="margin-left:6px;font-size:14px;">${escapeHtml(bestCoach.nome)}</strong>
+            <div class="p-sub">${escapeHtml(bestCoach.squadra)}</div>
+          </div>
+          <div class="p-fpt">${bestCoach.media_fpt !== null ? bestCoach.media_fpt.toFixed(1) + ' FPT' : 'TIT'}</div>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function renderStats() {
+  let html = `
+    <div class="seg">
+      <button class="${state.statsSub === 'giocatori' ? 'active' : ''}" onclick="state.statsSub='giocatori';render()">🏀 Giocatori</button>
+      <button class="${state.statsSub === 'coach' ? 'active' : ''}" onclick="state.statsSub='coach';render()">👔 Allenatori</button>
+      <button class="${state.statsSub === 'news' ? 'active' : ''}" onclick="state.statsSub='news';render()">📰 News (${state.news.length})</button>
+    </div>
+  `;
+
+  if (state.statsSub === "news") {
+    const cats = ["Tutte", "Infortunio", "Infermeria", "Quintetto", "Mercato"];
+    let list = state.news;
+    if (state.newsCat !== "Tutte") list = list.filter(n => n.categoria === state.newsCat);
+    if (state.favOnly) list = list.filter(n => state.favTeams.has(n.squadra));
+
+    html += `
+      <div class="chips">
+        ${cats.map(c => `<button class="chip ${state.newsCat === c ? 'active' : ''}" onclick="state.newsCat='${c}';render()">${c}</button>`).join("")}
+      </div>
+    `;
+
+    if (list.length === 0) {
+      html += `<div class="card empty-box">Nessuna notizia disponibile al momento.</div>`;
+    } else {
+      html += list.map(n => `
+        <div class="card">
+          <div class="card-header" style="margin-bottom:6px;">
+            <span class="badge ${n.categoria === 'Infortunio' || n.categoria === 'Infermeria' ? 'b-OUT' : 'b-COACH'}">${escapeHtml(n.categoria)}</span>
+            <span class="p-sub">${escapeHtml(n.squadra)} • ${escapeHtml(n.data)}</span>
+          </div>
+          <div style="font-size:14px;font-weight:800;margin-bottom:4px;">${escapeHtml(n.titolo)}</div>
+          <div style="font-size:13px;color:var(--muted);line-height:1.45;">${escapeHtml(n.testo)}</div>
+        </div>
+      `).join("");
+    }
+    return html;
+  }
+
+  const isCoach = state.statsSub === "coach";
+  let list = state.players.filter(p => isCoach ? p.ruolo === "COACH" : p.ruolo !== "COACH");
+  if (state.favOnly) list = list.filter(isFavPlayer);
+
+  list = [...list].sort((a, b) => {
+    if (state.statsSort === "forma") return (b.ultime_3 ?? b.media_fpt ?? -1) - (a.ultime_3 ?? a.media_fpt ?? -1);
+    if (state.statsSort === "fpt") return (b.media_fpt ?? -1) - (a.media_fpt ?? -1);
+    if (state.statsSort === "prob") return b.prob_gioco - a.prob_gioco;
+    return a.nome.localeCompare(b.nome);
+  });
+
+  html += `
+    <div class="chips">
+      <button class="chip ${state.statsSort === 'fpt' ? 'active' : ''}" onclick="state.statsSort='fpt';render()">Media FPT</button>
+      <button class="chip ${state.statsSort === 'forma' ? 'active' : ''}" onclick="state.statsSort='forma';render()">📈 Forma (U3)</button>
+      <button class="chip ${state.statsSort === 'prob' ? 'active' : ''}" onclick="state.statsSort='prob';render()">% Impiego</button>
+      <button class="chip ${state.statsSort === 'nome' ? 'active' : ''}" onclick="state.statsSort='nome';render()">A-Z</button>
+    </div>
+    <div class="card">
+      ${list.length ? list.map(p => renderPlayerRow(p, false)).join("") : '<div class="empty-box">Nessun dato trovato.</div>'}
+    </div>
+  `;
+  return html;
+}
+
+function renderPlayerRow(p, showNotes) {
+  const fptTxt = p.ultime_3 !== null
+    ? `U3: ${p.ultime_3.toFixed(1)}`
+    : (p.media_fpt !== null ? `${p.media_fpt.toFixed(1)} FPT` : "—");
+  const subRight = p.crediti !== null
+    ? `${p.crediti} CR • ${p.prob_gioco}%`
+    : `${p.prob_gioco}% impiego`;
+  return `
+    <div class="player-row" onclick="openPlayerModal('${p.id}')">
+      <div class="player-main">
+        <button class="fav-star ${state.favPlayers.has(p.id) ? 'on' : ''}" onclick="toggleFavPlayer('${p.id}', event)">★</button>
+        <div style="min-width:0;">
+          <div class="p-name">${escapeHtml(p.nome)}</div>
+          <div class="p-sub">
+            <span class="badge ${p.ruolo === 'COACH' ? 'b-COACH' : 'b-role'}" style="padding:1px 5px;font-size:10px;">${p.ruolo}</span>
+            ${escapeHtml(p.squadra)}
+            ${showNotes && p.note_fisiche ? ` • <span style="color:#fca5a5">${escapeHtml(p.note_fisiche)}</span>` : ""}
+          </div>
+        </div>
+      </div>
+      <div class="p-right">
+        <div>
+          <div class="p-fpt">${fptTxt}</div>
+          <div class="p-prob">${subRight}</div>
+        </div>
+        <span class="badge b-${p.stato}">${p.stato}</span>
+      </div>
+    </div>
+  `;
+}
+
+// Azioni Consigliere
+function setModule(mod) {
+  state.module = mod;
+  localStorage.setItem("flnp_module", mod);
+  render();
+}
+function setIncludeCoach(val) {
+  state.includeCoach = val;
+  localStorage.setItem("flnp_coach", String(val));
+  render();
+}
+function addLockedPlayer(id) {
+  if (!id || state.lockedIds.includes(id)) return;
+  if (state.lockedIds.length >= 5) return;
+  state.lockedIds.push(id);
+  localStorage.setItem("flnp_locked", JSON.stringify(state.lockedIds));
+  render();
+}
+function removeLockedPlayer(id) {
+  state.lockedIds = state.lockedIds.filter(x => x !== id);
+  localStorage.setItem("flnp_locked", JSON.stringify(state.lockedIds));
+  render();
+}
+
+// Modali
+function openPlayerModal(id) {
+  const p = state.players.find(x => x.id === id);
+  if (!p) return;
+  const body = document.getElementById("playerModalBody");
+  body.innerHTML = `
+    <div class="modal-head">
+      <div>
+        <div class="card-title">${escapeHtml(p.nome)}</div>
+        <div class="p-sub">${escapeHtml(p.squadra)} • Ruolo ${p.ruolo}</div>
+      </div>
+      <button class="close-btn" onclick="closeModal('playerModal')">✕</button>
+    </div>
+    <div class="summary-grid">
+      <div class="stat-box"><div class="stat-val" style="color:var(--accent)">${p.media_fpt !== null ? p.media_fpt.toFixed(1) : '—'}</div><div class="stat-lbl">Media FPT</div></div>
+      <div class="stat-box"><div class="stat-val" style="color:var(--blue)">${p.ultime_3 !== null ? p.ultime_3.toFixed(1) : '—'}</div><div class="stat-lbl">Forma (Ultime 3)</div></div>
+      <div class="stat-box"><div class="stat-val"><span class="badge b-${p.stato}">${p.stato}</span></div><div class="stat-lbl">${p.prob_gioco}% Impiego</div></div>
+    </div>
+    ${p.crediti !== null ? `
+      <div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:13px;">
+        <span style="color:var(--muted);font-weight:700;">Costo FantaLNP</span>
+        <strong style="color:#facc15;">${p.crediti} Crediti</strong>
+      </div>
+    ` : ""}
+    <div class="card" style="background:var(--bg);margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px;">Note fisiche / Infermeria</div>
+      <div style="font-size:13px;">${escapeHtml(p.note_fisiche || "Nessuna segnalazione particolare.")}</div>
+    </div>
+    <button class="btn-primary" onclick="toggleFavPlayer('${p.id}'); openPlayerModal('${p.id}');">
+      ${state.favPlayers.has(p.id) ? "★ Rimuovi dai Preferiti" : "☆ Aggiungi ai Preferiti"}
+    </button>
+  `;
+  document.getElementById("playerModal").classList.add("open");
+}
+
+function openSettingsModal() {
+  document.getElementById("cfgGiocatori").value = state.urls.giocatori || "";
+  document.getElementById("cfgPartite").value = state.urls.partite || "";
+  document.getElementById("cfgNotizie").value = state.urls.notizie || "";
+  document.getElementById("settingsModal").classList.add("open");
+}
+function saveSettings() {
+  state.urls = {
+    giocatori: document.getElementById("cfgGiocatori").value.trim(),
+    partite: document.getElementById("cfgPartite").value.trim(),
+    notizie: document.getElementById("cfgNotizie").value.trim()
+  };
+  localStorage.setItem("flnp_urls", JSON.stringify(state.urls));
+  closeModal("settingsModal");
+  loadAllData(true);
+}
+function resetSettings() {
+  state.urls = { ...DEFAULT_URLS };
+  localStorage.setItem("flnp_urls", JSON.stringify(state.urls));
+  openSettingsModal();
+  loadAllData(true);
+}
+function openInstallModal() {
+  document.getElementById("installModal").classList.add("open");
+}
+function closeModal(id) {
+  document.getElementById(id).classList.remove("open");
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+function escapeAttr(s) {
+  return String(s || "").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+}
+
+// Registrazione Service Worker (PWA per iOS & PWABuilder Android APK)
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+// Avvio automatico
+loadAllData();
