@@ -723,6 +723,7 @@ function renderStats() {
   if (!isCoach && state.statsRole !== "Tutti") list = list.filter(p => p.ruolo === state.statsRole);
 
   list = [...list].sort((a, b) => {
+    if (isCoach) return a.nome.localeCompare(b.nome);
     if (state.statsSort === "fpt") return (b.media_fpt ?? -1) - (a.media_fpt ?? -1);
     if (state.statsSort === "prob") return b.prob_gioco - a.prob_gioco;
     return a.nome.localeCompare(b.nome);
@@ -743,11 +744,13 @@ function renderStats() {
         </select>
       ` : ""}
     </div>
-    <div class="chips">
-      <button class="chip ${state.statsSort === 'fpt' ? 'active' : ''}" onclick="state.statsSort='fpt';render()">FTP</button>
-      <button class="chip ${state.statsSort === 'prob' ? 'active' : ''}" onclick="state.statsSort='prob';render()">% Impiego</button>
-      <button class="chip ${state.statsSort === 'nome' ? 'active' : ''}" onclick="state.statsSort='nome';render()">A - Z</button>
-    </div>
+    ${!isCoach ? `
+      <div class="chips">
+        <button class="chip ${state.statsSort === 'fpt' ? 'active' : ''}" onclick="state.statsSort='fpt';render()">FTP</button>
+        <button class="chip ${state.statsSort === 'prob' ? 'active' : ''}" onclick="state.statsSort='prob';render()">% Impiego</button>
+        <button class="chip ${state.statsSort === 'nome' ? 'active' : ''}" onclick="state.statsSort='nome';render()">A - Z</button>
+      </div>
+    ` : ""}
     <div class="card">
       ${list.length ? list.map(p => renderPlayerRow(p, false)).join("") : '<div class="empty-box">Nessun dato trovato.</div>'}
     </div>
