@@ -134,7 +134,10 @@ async function loadAllData(forceToast = false) {
         casa: r.casa,
         trasferta: r.trasferta,
         quintetto_casa: (r.quintetto_casa || "").split(",").map(s => s.trim()).filter(Boolean),
-        quintetto_trasferta: (r.quintetto_trasferta || "").split(",").map(s => s.trim()).filter(Boolean)
+        quintetto_trasferta: (r.quintetto_trasferta || "").split(",").map(s => s.trim()).filter(Boolean),
+        risultato: r.risultato || "",
+        stato_partita: (r.stato_partita || "").toLowerCase(),
+        round: r.round || ""
       }));
 
     const news = rawNews
@@ -151,6 +154,9 @@ async function loadAllData(forceToast = false) {
     state.matches = matches;
     state.news = news;
     state.lastSync = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+
+    // Prova ad aggiornare i risultati in tempo reale direttamente dall'API LNP
+    await overlayLiveScoresLNP();
 
     localStorage.setItem("flnp_cache_v1", JSON.stringify({
       players, matches, news, lastSync: state.lastSync
@@ -174,6 +180,48 @@ async function loadAllData(forceToast = false) {
     }
   }
   render();
+}
+
+function normTeamName(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function teamMatchesLNP(sheetTeam, lnpTeam) {
+  const a = normTeamName(sheetTeam);
+  const b = normTeamName(lnpTeam);
+  if (!a || !b) return false;
+  if (b.includes(a) || a.includes(b)) return true;
+  const words = a.split(" ").filter(w => w.length >= 4);
+  return words.some(w => b.includes(w));
+}
+
+async function overlayLiveScoresLNP() {
+  if (!state.matches || state.matches.length === 0) return;
+  const round = state.matches.find(m => m.round)?.round || "13";
+  try {
+    const url = `https://lnpstat.domino.it/getstatisticsfiles?task=schedule&year=x2627&league=ita2&round=${encodeURIComponent(round)}&_t=${Date.now()}`;
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) return;
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return;
+
+    state.matches.forEach(m => {
+      const found = rows.find(r =>
+        teamMatchesLNP(m.casa, r.teamname_home) &&
+        teamMatchesLNP(m.trasferta, r.teamname_away)
+      );
+      if (!found) return;
+      const sh = Number(found.score_home || 0);
+      const sa = Number(found.score_away || 0);
+      const st = String(found.game_status || "").toLowerCase();
+      if (sh > 0 || sa > 0 || st === "live" || st === "ended" || st === "final" || st === "finished") {
+        m.risultato = `${sh} - ${sa}`;
+        m.stato_partita = st === "live" ? "live" : "finale";
+      }
+    });
+  } catch (e) {
+    // Fallback silenzioso ai dati del Google Foglio se bloccato da CORS/offline
+  }
 }
 
 // Preferiti in locale
@@ -465,7 +513,12 @@ function renderGiornata() {
             <button class="fav-star ${state.favTeams.has(m.casa) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(m.casa)}', event)">★</button>
             ${escapeHtml(m.casa)}
           </div>
-          <div class="m-vs">VS</div>
+          ${m.risultato ? `
+            <div style="text-align:center;min-width:68px;">
+              <div style="font-size:15px;font-weight:900;color:${m.stato_partita === 'live' ? '#f87171' : 'var(--accent)'};letter-spacing:0.5px;">${escapeHtml(m.risultato)}</div>
+              <div style="font-size:9px;font-weight:800;text-transform:uppercase;color:${m.stato_partita === 'live' ? '#ef4444' : 'var(--muted)'};">${m.stato_partita === 'live' ? '🔴 LIVE' : 'FINALE'}</div>
+            </div>
+          ` : `<div class="m-vs">VS</div>`}
           <div class="m-team right">
             ${escapeHtml(m.trasferta)}
             <button class="fav-star ${state.favTeams.has(m.trasferta) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(m.trasferta)}', event)">★</button>
@@ -687,7 +740,7 @@ function renderStats() {
   `;
 
   if (state.statsSub === "news") {
-    const cats = ["Tutte", "Infortunio", "Infermeria", "Quintetto", "Mercato"];
+    const cats = ["Tutte", "Infortunio", "Mercato"];
     let list = state.news;
     if (state.newsCat !== "Tutte") list = list.filter(n => n.categoria === state.newsCat);
     if (state.favOnly) list = list.filter(n => state.favTeams.has(n.squadra));
