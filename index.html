@@ -1,0 +1,1375 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>FantaLNP Hub - Serie A2</title>
+  <meta name="description" content="Roster ufficiali, infortunati, probabili quintetti, statistiche e consigliere per il FantaLNP Serie A2." />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FantaLNP A2" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273549;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f97316;
+      --accent-dark: #ea580c;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.16);
+      --yellow: #eab308;
+      --yellow-bg: rgba(234, 179, 8, 0.16);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.18);
+      --blue: #38bdf8;
+      --blue-bg: rgba(56, 189, 248, 0.16);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: calc(76px + var(--safe-bottom));
+      min-height: 100vh;
+    }
+
+    /* Header */
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), #c2410c);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 14px;
+      color: #fff;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 16px;
+      font-weight: 800;
+      line-height: 1.1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .dot-live {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      display: inline-block;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      height: 34px;
+      padding: 0 10px;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .icon-btn.active {
+      background: rgba(249, 115, 22, 0.2);
+      border-color: var(--accent);
+      color: #fdba74;
+    }
+
+    /* Main container */
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 14px;
+    }
+
+    /* Status banner */
+    .sync-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 14px;
+      gap: 8px;
+    }
+    .sync-bar button {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Pills / Segmented controls */
+    .seg {
+      display: flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 4px;
+      gap: 4px;
+      margin-bottom: 14px;
+    }
+    .seg button {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 8px 6px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .seg button.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .chips {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      margin-bottom: 12px;
+      scrollbar-width: none;
+    }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 800;
+    }
+
+    /* Inputs */
+    .input, .select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    .input:focus, .select:focus {
+      border-color: var(--accent);
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+    }
+    .b-TIT { background: var(--green-bg); color: var(--green); }
+    .b-GTD { background: var(--yellow-bg); color: var(--yellow); }
+    .b-OUT { background: var(--red-bg); color: var(--red); }
+    .b-role { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .b-COACH { background: var(--blue-bg); color: var(--blue); }
+
+    /* Player row */
+    .player-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+      cursor: pointer;
+    }
+    .player-row:last-child { border-bottom: none; padding-bottom: 2px; }
+    .player-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .fav-star {
+      background: none;
+      border: none;
+      font-size: 18px;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 2px;
+      line-height: 1;
+    }
+    .fav-star.on { color: #facc15; }
+    .p-name {
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .p-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .p-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      text-align: right;
+    }
+    .p-fpt {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--accent);
+      min-width: 44px;
+    }
+    .p-prob {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* Match card */
+    .match-teams {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .m-team {
+      font-size: 14px;
+      font-weight: 800;
+    }
+    .m-team.right { text-align: right; }
+    .m-vs {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--muted);
+      background: var(--bg);
+      padding: 4px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+    }
+    .quintetto-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .q-col h4 {
+      margin: 0 0 6px;
+      font-size: 11px;
+      text-transform: uppercase;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+    .q-player {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      font-size: 12px;
+      padding: 4px 0;
+    }
+
+    /* Basketball Court for Consigliere */
+    .court {
+      background: linear-gradient(180deg, #9a3412 0%, #c2410c 50%, #9a3412 100%);
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-radius: 16px;
+      padding: 14px 10px;
+      position: relative;
+      overflow: hidden;
+      margin-top: 12px;
+    }
+    .court::before {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.25);
+    }
+    .court-row {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      margin: 8px 0;
+      flex-wrap: wrap;
+      position: relative;
+      z-index: 2;
+    }
+    .court-slot {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 12px;
+      padding: 8px 10px;
+      min-width: 100px;
+      max-width: 145px;
+      flex: 1;
+      text-align: center;
+      cursor: pointer;
+    }
+    .court-slot.cap {
+      border-color: #facc15;
+      box-shadow: 0 0 0 1px #facc15;
+    }
+    .cap-tag {
+      display: inline-block;
+      background: #facc15;
+      color: #0f172a;
+      font-size: 10px;
+      font-weight: 900;
+      padding: 1px 6px;
+      border-radius: 999px;
+      margin-bottom: 3px;
+    }
+
+    .locked-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid var(--blue);
+      color: #e0f2fe;
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      margin: 4px 4px 0 0;
+    }
+    .locked-chip button {
+      background: none;
+      border: none;
+      color: #fff;
+      font-weight: 900;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .btn-primary {
+      width: 100%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+
+    /* Bottom navigation */
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 6px 4px calc(6px + var(--safe-bottom));
+    }
+    .nav-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 6px 2px;
+      cursor: pointer;
+    }
+    .nav-btn .ico { font-size: 18px; line-height: 1; }
+    .nav-btn.active { color: var(--accent); }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      z-index: 100;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 12px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      width: 100%;
+      max-width: 540px;
+      max-height: 85vh;
+      overflow-y: auto;
+      padding: 16px;
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .close-btn {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .empty-box {
+      text-align: center;
+      padding: 28px 16px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .form-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin: 10px 0 4px;
+    }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .stat-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+    }
+    .stat-val { font-size: 18px; font-weight: 800; }
+    .stat-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  </style>
+</head>
+<body>
+
+  <header class="header">
+    <div class="brand">
+      <div class="brand-logo">A2</div>
+      <div>
+        <div class="brand-title">FantaLNP Hub</div>
+        <div class="brand-sub"><span class="dot-live" id="liveDot"></span><span id="liveLabel">Serie A2 2026/27</span></div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="icon-btn" id="favFilterBtn" onclick="toggleFavOnly()" title="Solo Preferiti">★</button>
+      <button class="icon-btn" onclick="openInstallModal()" title="Installa su iOS/Android">📲</button>
+      <button class="icon-btn" onclick="openSettingsModal()" title="Impostazioni Link">⚙</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="sync-bar">
+      <span id="syncText">Caricamento dati dal Google Foglio...</span>
+      <button onclick="loadAllData(true)">↻ Aggiorna</button>
+    </div>
+    <div id="appContent"></div>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="giornata" onclick="setTab('giornata')">
+      <span class="ico">🏀</span><span>Giornata</span>
+    </button>
+    <button class="nav-btn" data-tab="roster" onclick="setTab('roster')">
+      <span class="ico">🏥</span><span>Roster & OUT</span>
+    </button>
+    <button class="nav-btn" data-tab="consigliere" onclick="setTab('consigliere')">
+      <span class="ico">⭐</span><span>Ideale</span>
+    </button>
+    <button class="nav-btn" data-tab="stats" onclick="setTab('stats')">
+      <span class="ico">📊</span><span>Stats & News</span>
+    </button>
+  </nav>
+
+  <!-- Modale Dettaglio Giocatore -->
+  <div class="modal-bg" id="playerModal" onclick="if(event.target===this) closeModal('playerModal')">
+    <div class="modal" id="playerModalBody"></div>
+  </div>
+
+  <!-- Modale Impostazioni Link CSV -->
+  <div class="modal-bg" id="settingsModal" onclick="if(event.target===this) closeModal('settingsModal')">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="card-title">⚙ Sorgente Dati Google Fogli</div>
+        <button class="close-btn" onclick="closeModal('settingsModal')">✕</button>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-top:0;">
+        I tuoi 3 link CSV ufficiali sono già preimpostati. Puoi modificarli qui in qualsiasi momento o ripristinare quelli predefiniti.
+      </p>
+      <label class="form-label">Link CSV - Giocatori</label>
+      <input class="input" id="cfgGiocatori" type="url" />
+      <label class="form-label">Link CSV - Partite</label>
+      <input class="input" id="cfgPartite" type="url" />
+      <label class="form-label">Link CSV - Notizie</label>
+      <input class="input" id="cfgNotizie" type="url" />
+      <button class="btn-primary" onclick="saveSettings()">Salva e Ricarica Dati</button>
+      <button class="icon-btn" style="width:100%;justify-content:center;margin-top:8px;" onclick="resetSettings()">Ripristina Link Predefiniti</button>
+    </div>
+  </div>
+
+  <!-- Modale Installazione iOS / Android -->
+  <div class="modal-bg" id="installModal" onclick="if(event.target===this) closeModal('installModal')">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="card-title">📲 Installa FantaLNP Hub</div>
+        <button class="close-btn" onclick="closeModal('installModal')">✕</button>
+      </div>
+      <div class="card" style="background:var(--bg);">
+        <div class="card-title" style="font-size:14px;margin-bottom:6px;">🍎 Su iPhone / iPad (Safari)</div>
+        <ol style="margin:0;padding-left:18px;font-size:13px;color:var(--muted);line-height:1.5;">
+          <li>Apri questa app con <strong>Safari</strong>.</li>
+          <li>Tocca il tasto <strong>Condividi</strong> in basso (quadrato con freccia verso l'alto).</li>
+          <li>Scorri e tocca <strong>Aggiungi alla schermata Home</strong>.</li>
+        </ol>
+      </div>
+      <div class="card" style="background:var(--bg);margin-bottom:0;">
+        <div class="card-title" style="font-size:14px;margin-bottom:6px;">🤖 Su Android (Chrome o APK)</div>
+        <ol style="margin:0;padding-left:18px;font-size:13px;color:var(--muted);line-height:1.5;">
+          <li>Puoi installare direttamente il file <strong>.apk</strong> generato con PWABuilder, oppure</li>
+          <li>In <strong>Chrome</strong> tocca i 3 puntini in alto a destra e scegli <strong>Aggiungi a schermata Home / Installa app</strong>.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // LINK CSV UFFICIALI PREIMPOSTATI (Google Fogli Serie A2 2026/27)
+    // =========================================================================
+    const DEFAULT_URLS = {
+      giocatori: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=356367337&single=true&output=csv",
+      partite: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=1560983750&single=true&output=csv",
+      notizie: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=1650409017&single=true&output=csv"
+    };
+
+    const MODULES = {
+      "2-2-1": { G: 2, A: 2, C: 1 },
+      "1-2-2": { G: 1, A: 2, C: 2 },
+      "2-1-2": { G: 2, A: 1, C: 2 },
+      "3-1-1": { G: 3, A: 1, C: 1 },
+      "1-3-1": { G: 1, A: 3, C: 1 }
+    };
+
+    // Stato locale (salvato sul dispositivo, zero registrazione)
+    const state = {
+      tab: "giornata",
+      rosterSub: "infermeria", // infermeria | squadre
+      injuryFilter: "ALL",     // ALL | OUT | GTD
+      selectedTeam: "Tutte",
+      searchQuery: "",
+      statsSub: "giocatori",   // giocatori | coach | news
+      statsSort: "fpt",        // fpt | prob | nome
+      newsCat: "Tutte",
+      favOnly: false,
+      module: localStorage.getItem("flnp_module") || "2-2-1",
+      includeCoach: localStorage.getItem("flnp_coach") !== "false",
+      lockedIds: JSON.parse(localStorage.getItem("flnp_locked") || "[]"),
+      favPlayers: new Set(JSON.parse(localStorage.getItem("flnp_fav_p") || "[]")),
+      favTeams: new Set(JSON.parse(localStorage.getItem("flnp_fav_t") || "[]")),
+      urls: JSON.parse(localStorage.getItem("flnp_urls") || "null") || { ...DEFAULT_URLS },
+      players: [],
+      matches: [],
+      news: [],
+      lastSync: null
+    };
+
+    // Parser CSV robusto (gestisce virgole dentro virgolette e a capo \r\n)
+    function parseCSV(text) {
+      const rows = [];
+      let row = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') { cur += '"'; i++; }
+          else if (ch === '"') { inQuotes = false; }
+          else { cur += ch; }
+        } else {
+          if (ch === '"') { inQuotes = true; }
+          else if (ch === ',') { row.push(cur.trim()); cur = ""; }
+          else if (ch === '\n' || ch === '\r') {
+            if (ch === '\r' && next === '\n') i++;
+            row.push(cur.trim());
+            if (row.some(cell => cell !== "")) rows.push(row);
+            row = [];
+            cur = "";
+          } else { cur += ch; }
+        }
+      }
+      if (cur.length > 0 || row.length > 0) {
+        row.push(cur.trim());
+        if (row.some(cell => cell !== "")) rows.push(row);
+      }
+      if (rows.length < 2) return [];
+      const headers = rows[0].map(h => h.toLowerCase().trim());
+      return rows.slice(1).map(r => {
+        const obj = {};
+        headers.forEach((h, idx) => { obj[h] = (r[idx] || "").trim(); });
+        return obj;
+      });
+    }
+
+    function parseNum(val, fallback = 0) {
+      if (val === undefined || val === null || val === "") return fallback;
+      const n = parseFloat(String(val).replace(",", "."));
+      return isNaN(n) ? fallback : n;
+    }
+
+    async function fetchCSV(url) {
+      if (!url) return [];
+      const sep = url.includes("?") ? "&" : "?";
+      const res = await fetch(`${url}${sep}_t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const txt = await res.text();
+      return parseCSV(txt);
+    }
+
+    async function loadAllData(forceToast = false) {
+      const syncText = document.getElementById("syncText");
+      const liveDot = document.getElementById("liveDot");
+      syncText.textContent = "Aggiornamento dati in corso...";
+
+      try {
+        const [rawPlayers, rawMatches, rawNews] = await Promise.all([
+          fetchCSV(state.urls.giocatori),
+          fetchCSV(state.urls.partite).catch(() => []),
+          fetchCSV(state.urls.notizie).catch(() => [])
+        ]);
+
+        const players = rawPlayers
+          .filter(r => r.nome && r.squadra)
+          .map(r => {
+            const statoRaw = (r.stato || "TIT").toUpperCase();
+            const stato = ["TIT", "GTD", "OUT"].includes(statoRaw) ? statoRaw : "TIT";
+            const defaultProb = stato === "OUT" ? 0 : (stato === "GTD" ? 50 : 100);
+            return {
+              id: r.id || (r.squadra + "_" + r.nome).toLowerCase().replace(/\s+/g, "_"),
+              nome: r.nome,
+              squadra: r.squadra,
+              ruolo: (r.ruolo || "G").toUpperCase(),
+              media_fpt: parseNum(r.media_fpt, null),
+              stato,
+              prob_gioco: parseNum(r.prob_gioco, defaultProb),
+              note_fisiche: r.note_fisiche || ""
+            };
+          });
+
+        const matches = rawMatches
+          .filter(r => r.casa && r.trasferta)
+          .map(r => ({
+            id: r.id_partita || (r.casa + "_" + r.trasferta),
+            data_ora: r.data_ora || "Prossimo turno",
+            casa: r.casa,
+            trasferta: r.trasferta,
+            quintetto_casa: (r.quintetto_casa || "").split(",").map(s => s.trim()).filter(Boolean),
+            quintetto_trasferta: (r.quintetto_trasferta || "").split(",").map(s => s.trim()).filter(Boolean)
+          }));
+
+        const news = rawNews
+          .filter(r => r.titolo)
+          .map(r => ({
+            data: r.data || "",
+            squadra: r.squadra || "Serie A2",
+            categoria: r.categoria || "Infermeria",
+            titolo: r.titolo,
+            testo: r.testo || ""
+          }));
+
+        state.players = players;
+        state.matches = matches;
+        state.news = news;
+        state.lastSync = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+
+        localStorage.setItem("flnp_cache_v1", JSON.stringify({
+          players, matches, news, lastSync: state.lastSync
+        }));
+
+        liveDot.style.background = "var(--green)";
+        syncText.textContent = `Live Google Fogli • ${players.length} profili • Agg. ${state.lastSync}`;
+      } catch (err) {
+        const cached = localStorage.getItem("flnp_cache_v1");
+        if (cached) {
+          const c = JSON.parse(cached);
+          state.players = c.players || [];
+          state.matches = c.matches || [];
+          state.news = c.news || [];
+          state.lastSync = c.lastSync || "--:--";
+          liveDot.style.background = "var(--yellow)";
+          syncText.textContent = `Modalità offline (ultimo agg. ${state.lastSync})`;
+        } else {
+          liveDot.style.background = "var(--red)";
+          syncText.textContent = "Errore di connessione al Google Foglio. Tocca Aggiorna.";
+        }
+      }
+      render();
+    }
+
+    // Preferiti in locale
+    function saveFavs() {
+      localStorage.setItem("flnp_fav_p", JSON.stringify([...state.favPlayers]));
+      localStorage.setItem("flnp_fav_t", JSON.stringify([...state.favTeams]));
+    }
+    function toggleFavPlayer(id, ev) {
+      if (ev) ev.stopPropagation();
+      if (state.favPlayers.has(id)) state.favPlayers.delete(id);
+      else state.favPlayers.add(id);
+      saveFavs();
+      render();
+    }
+    function toggleFavTeam(team, ev) {
+      if (ev) ev.stopPropagation();
+      if (state.favTeams.has(team)) state.favTeams.delete(team);
+      else state.favTeams.add(team);
+      saveFavs();
+      render();
+    }
+    function toggleFavOnly() {
+      state.favOnly = !state.favOnly;
+      document.getElementById("favFilterBtn").classList.toggle("active", state.favOnly);
+      render();
+    }
+
+    function isFavPlayer(p) {
+      return state.favPlayers.has(p.id) || state.favTeams.has(p.squadra);
+    }
+
+    function getTeams() {
+      return [...new Set(state.players.map(p => p.squadra))].sort();
+    }
+
+    // Calcolo punteggio prestazione attesa (senza crediti)
+    function expectedScore(p) {
+      if (p.stato === "OUT") return -999;
+      const baseFpt = p.media_fpt !== null ? p.media_fpt : 10.0;
+      const probFactor = Math.max(0.2, (p.prob_gioco || 0) / 100);
+      const statusPenalty = p.stato === "GTD" ? 0.82 : 1.0;
+      const favBoost = state.favPlayers.has(p.id) ? 0.35 : 0;
+      return +(baseFpt * probFactor * statusPenalty + favBoost).toFixed(2);
+    }
+
+    function computeIdealLineup() {
+      const req = MODULES[state.module] || MODULES["2-2-1"];
+      const avail = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
+      const locked = state.lockedIds
+        .map(id => avail.find(p => p.id === id))
+        .filter(Boolean);
+
+      const picked = [];
+      const counts = { G: 0, A: 0, C: 0 };
+
+      // Prima inserisci i giocatori bloccati dall'utente (nel limite del modulo)
+      locked.forEach(p => {
+        if (counts[p.ruolo] < req[p.ruolo]) {
+          picked.push({ ...p, locked: true, exp: expectedScore(p) });
+          counts[p.ruolo]++;
+        }
+      });
+
+      // Poi completa ogni ruolo con i migliori per prestazione attesa
+      ["G", "A", "C"].forEach(role => {
+        const needed = req[role] - counts[role];
+        if (needed <= 0) return;
+        const candidates = avail
+          .filter(p => p.ruolo === role && !picked.some(x => x.id === p.id))
+          .map(p => ({ ...p, locked: false, exp: expectedScore(p) }))
+          .sort((a, b) => b.exp - a.exp);
+        picked.push(...candidates.slice(0, needed));
+      });
+
+      // Capitano = miglior giocatore per prestazione attesa nel quintetto
+      let capId = null;
+      if (picked.length > 0) {
+        const best = [...picked].sort((a, b) => b.exp - a.exp)[0];
+        capId = best.id;
+      }
+
+      // Miglior coach disponibile
+      let bestCoach = null;
+      if (state.includeCoach) {
+        const coaches = state.players
+          .filter(p => p.ruolo === "COACH" && p.stato !== "OUT")
+          .map(c => ({ ...c, exp: expectedScore(c) }))
+          .sort((a, b) => b.exp - a.exp);
+        bestCoach = coaches[0] || null;
+      }
+
+      return { picked, capId, bestCoach };
+    }
+
+    // Trova un giocatore dal cognome nel quintetto partita
+    function matchPlayerBySurname(team, surname) {
+      const s = surname.toLowerCase();
+      return state.players.find(p => p.squadra === team && p.nome.toLowerCase().includes(s));
+    }
+
+    // =========================================================================
+    // RENDERING DELLE 4 TAB
+    // =========================================================================
+    function setTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll(".nav-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.tab === tab);
+      });
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function render() {
+      const root = document.getElementById("appContent");
+      if (state.tab === "giornata") root.innerHTML = renderGiornata();
+      else if (state.tab === "roster") root.innerHTML = renderRoster();
+      else if (state.tab === "consigliere") root.innerHTML = renderConsigliere();
+      else if (state.tab === "stats") root.innerHTML = renderStats();
+    }
+
+    function renderGiornata() {
+      let matches = state.matches;
+      if (state.favOnly) {
+        matches = matches.filter(m => state.favTeams.has(m.casa) || state.favTeams.has(m.trasferta));
+      }
+
+      const outCount = state.players.filter(p => p.stato === "OUT").length;
+      const gtdCount = state.players.filter(p => p.stato === "GTD").length;
+      const teamCount = getTeams().length;
+
+      let html = `
+        <div class="summary-grid">
+          <div class="stat-box"><div class="stat-val">${teamCount}</div><div class="stat-lbl">Squadre A2</div></div>
+          <div class="stat-box"><div class="stat-val" style="color:var(--red)">${outCount}</div><div class="stat-lbl">Infortunati OUT</div></div>
+          <div class="stat-box"><div class="stat-val" style="color:var(--yellow)">${gtdCount}</div><div class="stat-lbl">In dubbio GTD</div></div>
+        </div>
+      `;
+
+      if (matches.length === 0) {
+        html += `
+          <div class="card empty-box">
+            <div style="font-size:28px;margin-bottom:8px;">📅</div>
+            <strong>Nessuna partita presente nella scheda "Partite"</strong>
+            <p style="margin:6px 0 0;">Inserisci le sfide della prossima giornata nella scheda <em>Partite</em> del tuo Google Foglio per visualizzare qui orari e probabili quintetti iniziali.</p>
+          </div>
+        `;
+        return html;
+      }
+
+      matches.forEach(m => {
+        const renderSide = (team, names) => {
+          if (!names.length) return `<div class="p-sub">Quintetto in attesa</div>`;
+          return names.map(n => {
+            const p = matchPlayerBySurname(team, n);
+            const st = p ? p.stato : "TIT";
+            const role = p ? p.ruolo : "";
+            const onclick = p ? `onclick="openPlayerModal('${p.id}')"` : "";
+            return `
+              <div class="q-player" ${onclick} style="${p ? 'cursor:pointer' : ''}">
+                <span>${role ? `<strong style="color:var(--muted)">${role}</strong> ` : ""}${escapeHtml(n)}</span>
+                <span class="badge b-${st}">${st}</span>
+              </div>
+            `;
+          }).join("");
+        };
+
+        html += `
+          <div class="card">
+            <div class="card-header" style="margin-bottom:8px;">
+              <span class="badge b-role">⏰ ${escapeHtml(m.data_ora)}</span>
+              <span class="p-sub">Probabili Quintetti</span>
+            </div>
+            <div class="match-teams">
+              <div class="m-team">
+                <button class="fav-star ${state.favTeams.has(m.casa) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(m.casa)}', event)">★</button>
+                ${escapeHtml(m.casa)}
+              </div>
+              <div class="m-vs">VS</div>
+              <div class="m-team right">
+                ${escapeHtml(m.trasferta)}
+                <button class="fav-star ${state.favTeams.has(m.trasferta) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(m.trasferta)}', event)">★</button>
+              </div>
+            </div>
+            <div class="quintetto-grid">
+              <div class="q-col">
+                <h4>${escapeHtml(m.casa)}</h4>
+                ${renderSide(m.casa, m.quintetto_casa)}
+              </div>
+              <div class="q-col">
+                <h4>${escapeHtml(m.trasferta)}</h4>
+                ${renderSide(m.trasferta, m.quintetto_trasferta)}
+              </div>
+            </div>
+          </div>
+        `;
+      });
+
+      return html;
+    }
+
+    function renderRoster() {
+      const teams = getTeams();
+      let html = `
+        <div class="seg">
+          <button class="${state.rosterSub === 'infermeria' ? 'active' : ''}" onclick="state.rosterSub='infermeria';render()">🏥 Infermeria (OUT / GTD)</button>
+          <button class="${state.rosterSub === 'squadre' ? 'active' : ''}" onclick="state.rosterSub='squadre';render()">📋 Roster Ufficiali</button>
+        </div>
+      `;
+
+      if (state.rosterSub === "infermeria") {
+        let list = state.players.filter(p => p.stato === "OUT" || p.stato === "GTD");
+        if (state.injuryFilter !== "ALL") list = list.filter(p => p.stato === state.injuryFilter);
+        if (state.favOnly) list = list.filter(isFavPlayer);
+
+        html += `
+          <div class="chips">
+            <button class="chip ${state.injuryFilter === 'ALL' ? 'active' : ''}" onclick="state.injuryFilter='ALL';render()">Tutti (${state.players.filter(p => p.stato !== 'TIT').length})</button>
+            <button class="chip ${state.injuryFilter === 'OUT' ? 'active' : ''}" onclick="state.injuryFilter='OUT';render()">🔴 Solo OUT (${state.players.filter(p => p.stato === 'OUT').length})</button>
+            <button class="chip ${state.injuryFilter === 'GTD' ? 'active' : ''}" onclick="state.injuryFilter='GTD';render()">🟡 Solo GTD (${state.players.filter(p => p.stato === 'GTD').length})</button>
+          </div>
+          <div class="card">
+        `;
+
+        if (list.length === 0) {
+          html += `<div class="empty-box">Nessun giocatore segnalato in infermeria con i filtri attuali.</div>`;
+        } else {
+          html += list.map(p => renderPlayerRow(p, true)).join("");
+        }
+        html += `</div>`;
+        return html;
+      }
+
+      // Roster ufficiali per squadra
+      html += `
+        <input class="input" style="margin-bottom:10px;" placeholder="Cerca giocatore o allenatore..." value="${escapeAttr(state.searchQuery)}" oninput="state.searchQuery=this.value;render()" />
+        <div class="chips">
+          <button class="chip ${state.selectedTeam === 'Tutte' ? 'active' : ''}" onclick="state.selectedTeam='Tutte';render()">Tutte (${teams.length})</button>
+          ${teams.map(t => `
+            <button class="chip ${state.selectedTeam === t ? 'active' : ''}" onclick="state.selectedTeam='${escapeAttr(t)}';render()">
+              ${state.favTeams.has(t) ? '★ ' : ''}${escapeHtml(t)}
+            </button>
+          `).join("")}
+        </div>
+      `;
+
+      let filtered = state.players;
+      if (state.selectedTeam !== "Tutte") filtered = filtered.filter(p => p.squadra === state.selectedTeam);
+      if (state.favOnly) filtered = filtered.filter(isFavPlayer);
+      if (state.searchQuery.trim()) {
+        const q = state.searchQuery.trim().toLowerCase();
+        filtered = filtered.filter(p => p.nome.toLowerCase().includes(q) || p.squadra.toLowerCase().includes(q));
+      }
+
+      // Raggruppa per squadra
+      const byTeam = {};
+      filtered.forEach(p => {
+        if (!byTeam[p.squadra]) byTeam[p.squadra] = [];
+        byTeam[p.squadra].push(p);
+      });
+
+      const teamNames = Object.keys(byTeam).sort();
+      if (teamNames.length === 0) {
+        html += `<div class="card empty-box">Nessun giocatore trovato.</div>`;
+        return html;
+      }
+
+      teamNames.forEach(t => {
+        const roster = byTeam[t];
+        html += `
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">${escapeHtml(t)} <span class="p-sub">(${roster.length})</span></div>
+              <button class="fav-star ${state.favTeams.has(t) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(t)}', event)" title="Squadra preferita">★</button>
+            </div>
+            ${roster.map(p => renderPlayerRow(p, false)).join("")}
+          </div>
+        `;
+      });
+
+      return html;
+    }
+
+    function renderConsigliere() {
+      const { picked, capId, bestCoach } = computeIdealLineup();
+      const avail = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
+      const guards = picked.filter(p => p.ruolo === "G");
+      const forwards = picked.filter(p => p.ruolo === "A");
+      const centers = picked.filter(p => p.ruolo === "C");
+
+      const totalExp = picked.reduce((acc, p) => acc + (p.id === capId ? p.exp * 2 : p.exp), 0) + (bestCoach ? bestCoach.exp : 0);
+
+      const renderSlot = (p) => {
+        const isCap = p.id === capId;
+        return `
+          <div class="court-slot ${isCap ? 'cap' : ''}" onclick="openPlayerModal('${p.id}')">
+            ${isCap ? `<div class="cap-tag">CAP x2</div>` : ""}
+            <div style="font-size:11px;color:var(--muted);font-weight:700;">${p.ruolo} • ${escapeHtml(p.squadra)}</div>
+            <div style="font-size:13px;font-weight:800;margin:2px 0;">${escapeHtml(p.nome)}</div>
+            <div style="font-size:11px;color:var(--accent);font-weight:800;">
+              ${p.media_fpt !== null ? p.media_fpt.toFixed(1) + ' FPT' : p.prob_gioco + '% impiego'}
+            </div>
+            ${p.locked ? `<div style="font-size:10px;color:var(--blue);margin-top:2px;">🔒 Nel tuo roster</div>` : ""}
+          </div>
+        `;
+      };
+
+      const lockedPlayers = state.lockedIds.map(id => state.players.find(p => p.id === id)).filter(Boolean);
+
+      return `
+        <div class="card">
+          <div class="card-title" style="margin-bottom:4px;">⭐ Quintetto Ideale FantaLNP</div>
+          <p style="margin:0 0 12px;font-size:12px;color:var(--muted);">
+            Seleziona il modulo e blocca eventuali giocatori già nel tuo roster: l'algoritmo sceglie il miglior quintetto per rendimento atteso, escludendo gli OUT e pesando la probabilità di impiego.
+          </p>
+
+          <label class="form-label">Scegli il modulo</label>
+          <div class="chips" style="margin-bottom:8px;">
+            ${Object.keys(MODULES).map(mod => `
+              <button class="chip ${state.module === mod ? 'active' : ''}" onclick="setModule('${mod}')">${mod}</button>
+            `).join("")}
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;margin:8px 0 12px;cursor:pointer;">
+            <input type="checkbox" ${state.includeCoach ? "checked" : ""} onchange="setIncludeCoach(this.checked)" />
+            Includi anche l'Allenatore consigliato
+          </label>
+
+          <label class="form-label">Blocca giocatori già presenti nel tuo roster (opzionale)</label>
+          <select class="select" onchange="addLockedPlayer(this.value); this.value='';">
+            <option value="">+ Aggiungi un giocatore da mantenere...</option>
+            ${avail.sort((a,b) => a.nome.localeCompare(b.nome)).map(p => `
+              <option value="${p.id}">${escapeHtml(p.nome)} (${p.ruolo} - ${escapeHtml(p.squadra)})</option>
+            `).join("")}
+          </select>
+
+          <div style="margin-top:6px;">
+            ${lockedPlayers.map(p => `
+              <span class="locked-chip">
+                🔒 ${escapeHtml(p.nome)} (${p.ruolo})
+                <button onclick="removeLockedPlayer('${p.id}')">✕</button>
+              </span>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Campo Ideale (${state.module})</div>
+            <span class="badge b-TIT">Indice: ${totalExp.toFixed(1)}</span>
+          </div>
+
+          <div class="court">
+            <div class="court-row">${centers.map(renderSlot).join("")}</div>
+            <div class="court-row">${forwards.map(renderSlot).join("")}</div>
+            <div class="court-row">${guards.map(renderSlot).join("")}</div>
+          </div>
+
+          ${bestCoach ? `
+            <div style="margin-top:12px;padding:10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+              <div>
+                <span class="badge b-COACH">COACH</span>
+                <strong style="margin-left:6px;font-size:14px;">${escapeHtml(bestCoach.nome)}</strong>
+                <div class="p-sub">${escapeHtml(bestCoach.squadra)}</div>
+              </div>
+              <div class="p-fpt">${bestCoach.media_fpt !== null ? bestCoach.media_fpt.toFixed(1) + ' FPT' : 'TIT'}</div>
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    function renderStats() {
+      let html = `
+        <div class="seg">
+          <button class="${state.statsSub === 'giocatori' ? 'active' : ''}" onclick="state.statsSub='giocatori';render()">🏀 Giocatori</button>
+          <button class="${state.statsSub === 'coach' ? 'active' : ''}" onclick="state.statsSub='coach';render()">👔 Allenatori</button>
+          <button class="${state.statsSub === 'news' ? 'active' : ''}" onclick="state.statsSub='news';render()">📰 News (${state.news.length})</button>
+        </div>
+      `;
+
+      if (state.statsSub === "news") {
+        const cats = ["Tutte", "Infortunio", "Infermeria", "Quintetto", "Mercato"];
+        let list = state.news;
+        if (state.newsCat !== "Tutte") list = list.filter(n => n.categoria === state.newsCat);
+        if (state.favOnly) list = list.filter(n => state.favTeams.has(n.squadra));
+
+        html += `
+          <div class="chips">
+            ${cats.map(c => `<button class="chip ${state.newsCat === c ? 'active' : ''}" onclick="state.newsCat='${c}';render()">${c}</button>`).join("")}
+          </div>
+        `;
+
+        if (list.length === 0) {
+          html += `<div class="card empty-box">Nessuna notizia disponibile al momento.</div>`;
+        } else {
+          html += list.map(n => `
+            <div class="card">
+              <div class="card-header" style="margin-bottom:6px;">
+                <span class="badge ${n.categoria === 'Infortunio' || n.categoria === 'Infermeria' ? 'b-OUT' : 'b-COACH'}">${escapeHtml(n.categoria)}</span>
+                <span class="p-sub">${escapeHtml(n.squadra)} • ${escapeHtml(n.data)}</span>
+              </div>
+              <div style="font-size:14px;font-weight:800;margin-bottom:4px;">${escapeHtml(n.titolo)}</div>
+              <div style="font-size:13px;color:var(--muted);line-height:1.45;">${escapeHtml(n.testo)}</div>
+            </div>
+          `).join("");
+        }
+        return html;
+      }
+
+      const isCoach = state.statsSub === "coach";
+      let list = state.players.filter(p => isCoach ? p.ruolo === "COACH" : p.ruolo !== "COACH");
+      if (state.favOnly) list = list.filter(isFavPlayer);
+
+      list = [...list].sort((a, b) => {
+        if (state.statsSort === "fpt") return (b.media_fpt ?? -1) - (a.media_fpt ?? -1);
+        if (state.statsSort === "prob") return b.prob_gioco - a.prob_gioco;
+        return a.nome.localeCompare(b.nome);
+      });
+
+      html += `
+        <div class="chips">
+          <button class="chip ${state.statsSort === 'fpt' ? 'active' : ''}" onclick="state.statsSort='fpt';render()">Ordina: Media FPT</button>
+          <button class="chip ${state.statsSort === 'prob' ? 'active' : ''}" onclick="state.statsSort='prob';render()">Ordina: % Impiego</button>
+          <button class="chip ${state.statsSort === 'nome' ? 'active' : ''}" onclick="state.statsSort='nome';render()">Ordina: A-Z</button>
+        </div>
+        <div class="card">
+          ${list.length ? list.map(p => renderPlayerRow(p, false)).join("") : '<div class="empty-box">Nessun dato trovato.</div>'}
+        </div>
+      `;
+      return html;
+    }
+
+    function renderPlayerRow(p, showNotes) {
+      const fptTxt = p.media_fpt !== null ? `${p.media_fpt.toFixed(1)} FPT` : "—";
+      return `
+        <div class="player-row" onclick="openPlayerModal('${p.id}')">
+          <div class="player-main">
+            <button class="fav-star ${state.favPlayers.has(p.id) ? 'on' : ''}" onclick="toggleFavPlayer('${p.id}', event)">★</button>
+            <div style="min-width:0;">
+              <div class="p-name">${escapeHtml(p.nome)}</div>
+              <div class="p-sub">
+                <span class="badge ${p.ruolo === 'COACH' ? 'b-COACH' : 'b-role'}" style="padding:1px 5px;font-size:10px;">${p.ruolo}</span>
+                ${escapeHtml(p.squadra)}
+                ${showNotes && p.note_fisiche ? ` • <span style="color:#fca5a5">${escapeHtml(p.note_fisiche)}</span>` : ""}
+              </div>
+            </div>
+          </div>
+          <div class="p-right">
+            <div>
+              <div class="p-fpt">${fptTxt}</div>
+              <div class="p-prob">${p.prob_gioco}% impiego</div>
+            </div>
+            <span class="badge b-${p.stato}">${p.stato}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // Azioni Consigliere
+    function setModule(mod) {
+      state.module = mod;
+      localStorage.setItem("flnp_module", mod);
+      render();
+    }
+    function setIncludeCoach(val) {
+      state.includeCoach = val;
+      localStorage.setItem("flnp_coach", String(val));
+      render();
+    }
+    function addLockedPlayer(id) {
+      if (!id || state.lockedIds.includes(id)) return;
+      if (state.lockedIds.length >= 5) return;
+      state.lockedIds.push(id);
+      localStorage.setItem("flnp_locked", JSON.stringify(state.lockedIds));
+      render();
+    }
+    function removeLockedPlayer(id) {
+      state.lockedIds = state.lockedIds.filter(x => x !== id);
+      localStorage.setItem("flnp_locked", JSON.stringify(state.lockedIds));
+      render();
+    }
+
+    // Modali
+    function openPlayerModal(id) {
+      const p = state.players.find(x => x.id === id);
+      if (!p) return;
+      const body = document.getElementById("playerModalBody");
+      body.innerHTML = `
+        <div class="modal-head">
+          <div>
+            <div class="card-title">${escapeHtml(p.nome)}</div>
+            <div class="p-sub">${escapeHtml(p.squadra)} • Ruolo ${p.ruolo}</div>
+          </div>
+          <button class="close-btn" onclick="closeModal('playerModal')">✕</button>
+        </div>
+        <div class="summary-grid">
+          <div class="stat-box"><div class="stat-val" style="color:var(--accent)">${p.media_fpt !== null ? p.media_fpt.toFixed(1) : '—'}</div><div class="stat-lbl">Media FPT</div></div>
+          <div class="stat-box"><div class="stat-val">${p.prob_gioco}%</div><div class="stat-lbl">Prob. Impiego</div></div>
+          <div class="stat-box"><div class="stat-val"><span class="badge b-${p.stato}">${p.stato}</span></div><div class="stat-lbl">Stato Fisico</div></div>
+        </div>
+        <div class="card" style="background:var(--bg);margin-bottom:10px;">
+          <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px;">Note fisiche / Infermeria</div>
+          <div style="font-size:13px;">${escapeHtml(p.note_fisiche || "Nessuna segnalazione particolare.")}</div>
+        </div>
+        <button class="btn-primary" onclick="toggleFavPlayer('${p.id}'); openPlayerModal('${p.id}');">
+          ${state.favPlayers.has(p.id) ? "★ Rimuovi dai Preferiti" : "☆ Aggiungi ai Preferiti"}
+        </button>
+      `;
+      document.getElementById("playerModal").classList.add("open");
+    }
+
+    function openSettingsModal() {
+      document.getElementById("cfgGiocatori").value = state.urls.giocatori || "";
+      document.getElementById("cfgPartite").value = state.urls.partite || "";
+      document.getElementById("cfgNotizie").value = state.urls.notizie || "";
+      document.getElementById("settingsModal").classList.add("open");
+    }
+    function saveSettings() {
+      state.urls = {
+        giocatori: document.getElementById("cfgGiocatori").value.trim(),
+        partite: document.getElementById("cfgPartite").value.trim(),
+        notizie: document.getElementById("cfgNotizie").value.trim()
+      };
+      localStorage.setItem("flnp_urls", JSON.stringify(state.urls));
+      closeModal("settingsModal");
+      loadAllData(true);
+    }
+    function resetSettings() {
+      state.urls = { ...DEFAULT_URLS };
+      localStorage.setItem("flnp_urls", JSON.stringify(state.urls));
+      openSettingsModal();
+      loadAllData(true);
+    }
+    function openInstallModal() {
+      document.getElementById("installModal").classList.add("open");
+    }
+    function closeModal(id) {
+      document.getElementById(id).classList.remove("open");
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+    function escapeAttr(s) {
+      return String(s || "").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+    }
+
+    // Registrazione Service Worker (PWA per iOS & PWABuilder Android APK)
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+
+    // Avvio automatico
+    loadAllData();
+  </script>
+</body>
+</html>
