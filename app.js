@@ -545,6 +545,46 @@ function renderGiornata() {
   return html;
 }
 
+function onRosterSearch(val) {
+  state.searchQuery = val;
+  const box = document.getElementById("rosterListContainer");
+  if (box) box.innerHTML = renderRosterList();
+}
+
+function renderRosterList() {
+  let filtered = state.players;
+  if (state.selectedTeam !== "Tutte") filtered = filtered.filter(p => p.squadra === state.selectedTeam);
+  if (state.favOnly) filtered = filtered.filter(isFavPlayer);
+  if (state.searchQuery.trim()) {
+    const q = state.searchQuery.trim().toLowerCase();
+    filtered = filtered.filter(p => p.nome.toLowerCase().includes(q) || p.squadra.toLowerCase().includes(q));
+  }
+
+  const byTeam = {};
+  filtered.forEach(p => {
+    if (!byTeam[p.squadra]) byTeam[p.squadra] = [];
+    byTeam[p.squadra].push(p);
+  });
+
+  const teamNames = Object.keys(byTeam).sort();
+  if (teamNames.length === 0) {
+    return `<div class="card empty-box">Nessun giocatore trovato.</div>`;
+  }
+
+  return teamNames.map(t => {
+    const roster = byTeam[t];
+    return `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">${escapeHtml(t)} <span class="p-sub">(${roster.length})</span></div>
+          <button class="fav-star ${state.favTeams.has(t) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(t)}', event)" title="Squadra preferita">★</button>
+        </div>
+        ${roster.map(p => renderPlayerRow(p, false)).join("")}
+      </div>
+    `;
+  }).join("");
+}
+
 function renderRoster() {
   const teams = getTeams();
   let html = `
@@ -579,7 +619,7 @@ function renderRoster() {
 
   // Roster ufficiali per squadra
   html += `
-    <input class="input" style="margin-bottom:10px;" placeholder="Cerca giocatore o allenatore..." value="${escapeAttr(state.searchQuery)}" oninput="state.searchQuery=this.value;render()" />
+    <input class="input" style="margin-bottom:10px;" placeholder="Cerca giocatore o allenatore..." value="${escapeHtml(state.searchQuery)}" oninput="onRosterSearch(this.value)" />
     <div class="chips">
       <button class="chip ${state.selectedTeam === 'Tutte' ? 'active' : ''}" onclick="state.selectedTeam='Tutte';render()">Tutte (${teams.length})</button>
       ${teams.map(t => `
@@ -588,41 +628,10 @@ function renderRoster() {
         </button>
       `).join("")}
     </div>
+    <div id="rosterListContainer">
+      ${renderRosterList()}
+    </div>
   `;
-
-  let filtered = state.players;
-  if (state.selectedTeam !== "Tutte") filtered = filtered.filter(p => p.squadra === state.selectedTeam);
-  if (state.favOnly) filtered = filtered.filter(isFavPlayer);
-  if (state.searchQuery.trim()) {
-    const q = state.searchQuery.trim().toLowerCase();
-    filtered = filtered.filter(p => p.nome.toLowerCase().includes(q) || p.squadra.toLowerCase().includes(q));
-  }
-
-  // Raggruppa per squadra
-  const byTeam = {};
-  filtered.forEach(p => {
-    if (!byTeam[p.squadra]) byTeam[p.squadra] = [];
-    byTeam[p.squadra].push(p);
-  });
-
-  const teamNames = Object.keys(byTeam).sort();
-  if (teamNames.length === 0) {
-    html += `<div class="card empty-box">Nessun giocatore trovato.</div>`;
-    return html;
-  }
-
-  teamNames.forEach(t => {
-    const roster = byTeam[t];
-    html += `
-      <div class="card">
-        <div class="card-header">
-          <div class="card-title">${escapeHtml(t)} <span class="p-sub">(${roster.length})</span></div>
-          <button class="fav-star ${state.favTeams.has(t) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(t)}', event)" title="Squadra preferita">★</button>
-        </div>
-        ${roster.map(p => renderPlayerRow(p, false)).join("")}
-      </div>
-    `;
-  });
 
   return html;
 }
