@@ -10,6 +10,7 @@ const DEFAULT_URLS = {
 // Ponte Google Apps Script per risultati, parziali 1Q-4Q e minutaggio reale LNP
 const LIVE_BRIDGE_URL = "https://script.google.com/macros/s/AKfycbxL_sh_myEYUNYH9leI62jL1RGoRWWhtiiVNe1ORqaL6ATuFlmwn8pOleU7BmnbZDsHXg/exec";
 const LIVE_REFRESH_MS = 30000; // 30 secondi durante le partite in corso
+const TOTAL_ROUNDS = 38;       // Serie A2 a 20 squadre: 38 giornate (19 andata + 19 ritorno)
 let liveRefreshTimer = null;
 
 const MODULES = {
@@ -41,7 +42,12 @@ const state = {
   favTeams: new Set(JSON.parse(localStorage.getItem("flnp_fav_t") || "[]")),
   urls: JSON.parse(localStorage.getItem("flnp_urls") || "null") || { ...DEFAULT_URLS },
   players: [],
-  matches: [],
+  sheetMatches: [],        // Partite con probabili quintetti lette dal Google Foglio
+  sheetRound: 13,          // Numero giornata presente nel Google Foglio
+  selectedRound: 13,       // Giornata selezionata nel filtro
+  matches: [],             // Partite attualmente visualizzate per selectedRound
+  roundLoading: false,
+  roundsCache: {},         // Cache in memoria per cambio giornata istantaneo
   news: [],
   lastSync: null
 };
@@ -131,7 +137,7 @@ async function loadAllData(forceToast = false) {
         };
       });
 
-    const matches = rawMatches
+    const sheetMatches = rawMatches
       .filter(r => r.casa && r.trasferta)
       .map(r => ({
         id: r.id_partita || (r.casa + "_" + r.trasferta),
@@ -142,7 +148,7 @@ async function loadAllData(forceToast = false) {
         quintetto_trasferta: (r.quintetto_trasferta || "").split(",").map(s => s.trim()).filter(Boolean),
         risultato: r.risultato || "",
         stato_partita: (r.stato_partita || "").toLowerCase(),
-        round: r.round || "",
+        round: parseInt(r.round, 10) || 13,
         quarti: [],
         clock: "",
         period: ""
@@ -163,16 +169,19 @@ async function loadAllData(forceToast = false) {
       });
 
     state.players = players;
-    state.matches = matches;
+    state.sheetMatches = sheetMatches;
+    state.sheetRound = sheetMatches.find(m => m.round)?.round || 13;
+    if (!state.selectedRound) state.selectedRound = state.sheetRound;
+    state.roundsCache = {};
     state.news = news;
     state.lastSync = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
 
-    // Aggiorna risultati, parziali dei 4 quarti e minutaggio live dal ponte Apps Script
-    await overlayLiveScoresLNP();
+    // Carica la giornata selezionata (default: giornata attuale del Google Foglio)
+    await loadRoundMatches(state.selectedRound, true);
     scheduleLiveAutoRefresh();
 
     localStorage.setItem("flnp_cache_v1", JSON.stringify({
-      players, matches, news, lastSync: state.lastSync
+      players, matches: state.matches, sheetMatches, sheetRound: state.sheetRound, news, lastSync: state.lastSync
     }));
 
     liveDot.style.background = "var(--green)";
@@ -183,6 +192,9 @@ async function loadAllData(forceToast = false) {
       const c = JSON.parse(cached);
       state.players = c.players || [];
       state.matches = c.matches || [];
+      state.sheetMatches = c.sheetMatches || c.matches || [];
+      state.sheetRound = c.sheetRound || 13;
+      state.selectedRound = state.sheetRound;
       state.news = c.news || [];
       state.lastSync = c.lastSync || "--:--";
       liveDot.style.background = "var(--yellow)";
@@ -208,71 +220,163 @@ function teamMatchesLNP(sheetTeam, lnpTeam) {
   return words.some(w => b.includes(w));
 }
 
-async function overlayLiveScoresLNP() {
-  if (!state.matches || state.matches.length === 0) return;
-  const round = state.matches.find(m => m.round)?.round || "13";
+// Mappa il nome ufficiale LNP al nome breve usato nel Google Foglio (se presente)
+function resolveSheetTeamName(lnpName) {
+  const teams = getTeams();
+  const matched = teams.find(t => teamMatchesLNP(t, lnpName));
+  return matched || lnpName;
+}
 
-  // 1. Prova prima il Ponte Live Apps Script (include 1Q-4Q + minutaggio reale)
+// Scarica i dati ufficiali LNP di una specifica giornata (Ponte Apps Script + fallback diretto LNP)
+async function fetchRoundFromLNP(roundNum) {
+  let rows = null;
+
+  // 1. Ponte Live Apps Script (include parziali 1Q-4Q e minutaggio live)
   if (LIVE_BRIDGE_URL) {
     try {
-      const bridgeUrl = `${LIVE_BRIDGE_URL}?round=${encodeURIComponent(round)}&_t=${Date.now()}`;
+      const bridgeUrl = `${LIVE_BRIDGE_URL}?round=${encodeURIComponent(roundNum)}&_t=${Date.now()}`;
       const res = await fetch(bridgeUrl, { cache: "no-store" });
       if (res.ok) {
-        const rows = await res.json();
-        if (Array.isArray(rows) && rows.length > 0) {
-          state.matches.forEach(m => {
-            const found = rows.find(r =>
-              teamMatchesLNP(m.casa, r.casa) &&
-              teamMatchesLNP(m.trasferta, r.trasferta)
-            );
-            if (!found) return;
-            const sh = Number(found.score_home || 0);
-            const sa = Number(found.score_away || 0);
-            const st = String(found.status || "").toLowerCase();
-            if (sh > 0 || sa > 0 || st === "live" || st === "ended" || st === "final" || st === "finished") {
-              m.risultato = `${sh} - ${sa}`;
-              m.stato_partita = st === "live" ? "live" : "finale";
-              m.quarti = Array.isArray(found.quarti) ? found.quarti : [];
-              m.clock = found.clock ? String(found.clock).trim() : "";
-              m.period = found.period ? String(found.period).trim() : "";
-            }
-          });
-          return;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          rows = data.map(r => ({
+            gameid: r.gameid || "",
+            casa: r.casa || r.teamname_home || "",
+            trasferta: r.trasferta || r.teamname_away || "",
+            score_home: Number(r.score_home || 0),
+            score_away: Number(r.score_away || 0),
+            status: String(r.status || r.game_status || "").toLowerCase(),
+            date: r.date || "",
+            time: r.time || "",
+            quarti: Array.isArray(r.quarti) ? r.quarti : [],
+            clock: r.clock ? String(r.clock).trim() : "",
+            period: r.period ? String(r.period).trim() : ""
+          }));
         }
       }
     } catch (e) {
-      // Prosegue col fallback diretto LNP
+      // Fallback diretto LNP
     }
   }
 
-  // 2. Fallback diretto all'API LNP (solo punteggio totale se il ponte non risponde)
-  try {
-    const url = `https://lnpstat.domino.it/getstatisticsfiles?task=schedule&year=x2627&league=ita2&round=${encodeURIComponent(round)}&_t=${Date.now()}`;
-    const res = await fetch(url, { cache: "no-store" });
-    if (!res.ok) return;
-    const rows = await res.json();
-    if (!Array.isArray(rows)) return;
-
-    state.matches.forEach(m => {
-      const found = rows.find(r =>
-        teamMatchesLNP(m.casa, r.teamname_home) &&
-        teamMatchesLNP(m.trasferta, r.teamname_away)
-      );
-      if (!found) return;
-      const sh = Number(found.score_home || 0);
-      const sa = Number(found.score_away || 0);
-      const st = String(found.game_status || "").toLowerCase();
-      if (sh > 0 || sa > 0 || st === "live" || st === "ended" || st === "final" || st === "finished") {
-        m.risultato = `${sh} - ${sa}`;
-        m.stato_partita = st === "live" ? "live" : "finale";
+  // 2. Fallback diretto lnpstat.domino.it (o integrazione date/orari se mancanti nel ponte)
+  if (!rows || rows.some(r => !r.date && !r.time)) {
+    try {
+      const url = `https://lnpstat.domino.it/getstatisticsfiles?task=schedule&year=x2627&league=ita2&round=${encodeURIComponent(roundNum)}&_t=${Date.now()}`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (res.ok) {
+        const direct = await res.json();
+        if (Array.isArray(direct) && direct.length > 0) {
+          if (!rows) {
+            rows = direct.map(r => ({
+              gameid: r.gameid || "",
+              casa: r.teamname_home || "",
+              trasferta: r.teamname_away || "",
+              score_home: Number(r.score_home || 0),
+              score_away: Number(r.score_away || 0),
+              status: String(r.game_status || "").toLowerCase(),
+              date: r.date || "",
+              time: r.time || "",
+              quarti: [],
+              clock: "",
+              period: ""
+            }));
+          } else {
+            // Integra date e orari ufficiali se il ponte non li ha ancora restituiti
+            rows.forEach(item => {
+              const d = direct.find(x => (item.gameid && x.gameid === item.gameid) || (teamMatchesLNP(item.casa, x.teamname_home) && teamMatchesLNP(item.trasferta, x.teamname_away)));
+              if (d) {
+                if (!item.date && d.date) item.date = d.date;
+                if (!item.time && d.time) item.time = d.time;
+              }
+            });
+          }
+        }
       }
-    });
-  } catch (e) {
-    // Fallback silenzioso ai dati del Google Foglio se bloccato da CORS/offline
+    } catch (e) {}
   }
+
+  return rows || [];
 }
 
-// Auto-aggiornamento ogni 30 secondi quando ci sono partite LIVE in corso
+async function loadRoundMatches(roundNum, forceRefresh = false) {
+  const rNum = Math.max(1, Math.min(TOTAL_ROUNDS, parseInt(roundNum, 10) || state.sheetRound || 13));
+  state.selectedRound = rNum;
+
+  // Se abbiamo già in cache questa giornata (e non ha partite LIVE), usa subito la cache
+  if (!forceRefresh && state.roundsCache[rNum] && !state.roundsCache[rNum].some(m => m.stato_partita === "live")) {
+    state.matches = state.roundsCache[rNum];
+    state.roundLoading = false;
+    return;
+  }
+
+  const lnpRows = await fetchRoundFromLNP(rNum);
+  const isSheetRound = (rNum === state.sheetRound && state.sheetMatches.length > 0);
+  let built = [];
+
+  if (isSheetRound) {
+    // Giornata del Google Foglio: mantieni probabili quintetti + applica risultati/quarti/live reali LNP
+    built = state.sheetMatches.map(m => {
+      const copy = { ...m, quarti: [], clock: "", period: "" };
+      const found = lnpRows.find(r =>
+        teamMatchesLNP(copy.casa, r.casa) &&
+        teamMatchesLNP(copy.trasferta, r.trasferta)
+      );
+      if (found) {
+        const isPlayedOrLive = found.score_home > 0 || found.score_away > 0 ||
+          ["live", "ended", "final", "finished"].includes(found.status);
+        if (isPlayedOrLive) {
+          copy.risultato = `${found.score_home} - ${found.score_away}`;
+          copy.stato_partita = found.status === "live" ? "live" : "finale";
+          copy.quarti = found.quarti || [];
+          copy.clock = found.clock || "";
+          copy.period = found.period || "";
+        }
+        if ((!copy.data_ora || copy.data_ora === "Prossimo turno") && (found.date || found.time)) {
+          copy.data_ora = [found.date, found.time].filter(Boolean).join(" ");
+        }
+      }
+      return copy;
+    });
+  } else {
+    // Altre giornate (precedenti o successive): costruisci direttamente dal calendario ufficiale LNP
+    built = lnpRows.map(r => {
+      const isPlayedOrLive = r.score_home > 0 || r.score_away > 0 ||
+        ["live", "ended", "final", "finished"].includes(r.status);
+      return {
+        id: r.gameid || `${r.casa}_${r.trasferta}`,
+        data_ora: [r.date, r.time].filter(Boolean).join(" ") || `Giornata ${rNum}`,
+        casa: resolveSheetTeamName(r.casa),
+        trasferta: resolveSheetTeamName(r.trasferta),
+        quintetto_casa: [],
+        quintetto_trasferta: [],
+        risultato: isPlayedOrLive ? `${r.score_home} - ${r.score_away}` : "",
+        stato_partita: r.status === "live" ? "live" : (isPlayedOrLive ? "finale" : "programmata"),
+        round: rNum,
+        quarti: r.quarti || [],
+        clock: r.clock || "",
+        period: r.period || ""
+      };
+    });
+  }
+
+  state.matches = built;
+  state.roundsCache[rNum] = built;
+  state.roundLoading = false;
+}
+
+async function selectRound(roundNum) {
+  const rNum = Math.max(1, Math.min(TOTAL_ROUNDS, parseInt(roundNum, 10) || 1));
+  if (rNum === state.selectedRound && state.matches.length > 0) return;
+  state.selectedRound = rNum;
+  state.roundLoading = true;
+  render();
+  await loadRoundMatches(rNum, false);
+  scheduleLiveAutoRefresh();
+  render();
+}
+
+// Auto-aggiornamento ogni 30 secondi quando ci sono partite LIVE nella giornata selezionata
 function scheduleLiveAutoRefresh() {
   if (liveRefreshTimer) {
     clearInterval(liveRefreshTimer);
@@ -282,11 +386,11 @@ function scheduleLiveAutoRefresh() {
   if (!hasLive) return;
 
   liveRefreshTimer = setInterval(async () => {
-    await overlayLiveScoresLNP();
+    await loadRoundMatches(state.selectedRound, true);
     state.lastSync = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
     const syncText = document.getElementById("syncText");
     if (syncText) {
-      syncText.textContent = `🔴 Live LNP • ${state.players.length} profili • Agg. ${state.lastSync}`;
+      syncText.textContent = `🔴 Live LNP • Giornata ${state.selectedRound} • Agg. ${state.lastSync}`;
     }
     if (state.tab === "giornata") {
       render();
@@ -556,20 +660,49 @@ function renderGiornata() {
   const gtdCount = state.players.filter(p => p.stato === "GTD").length;
   const teamCount = getTeams().length;
 
+  const roundOptions = [];
+  for (let r = 1; r <= TOTAL_ROUNDS; r++) {
+    const girone = r <= 19 ? "Andata" : "Ritorno";
+    const isCurrent = r === state.sheetRound ? " • Attuale" : "";
+    roundOptions.push(`<option value="${r}" ${state.selectedRound === r ? "selected" : ""}>${r}ª Giornata (${girone})${isCurrent}</option>`);
+  }
+
   let html = `
     <div class="summary-grid">
       <div class="stat-box"><div class="stat-val">${teamCount}</div><div class="stat-lbl">Squadre A2</div></div>
       <div class="stat-box"><div class="stat-val" style="color:var(--red)">${outCount}</div><div class="stat-lbl">Infortunati OUT</div></div>
       <div class="stat-box"><div class="stat-val" style="color:var(--yellow)">${gtdCount}</div><div class="stat-lbl">In dubbio GTD</div></div>
     </div>
+
+    <div class="card" style="padding:10px 12px;margin-bottom:12px;">
+      <label class="form-label" style="margin-bottom:6px;">📅 Seleziona giornata</label>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="icon-btn" onclick="selectRound(${state.selectedRound - 1})" ${state.selectedRound <= 1 || state.roundLoading ? "disabled" : ""} style="min-width:38px;height:38px;opacity:${state.selectedRound <= 1 ? 0.4 : 1};" title="Giornata precedente">◀</button>
+        <select class="select" style="flex:1;margin:0;" onchange="selectRound(this.value)" ${state.roundLoading ? "disabled" : ""}>
+          ${roundOptions.join("")}
+        </select>
+        <button class="icon-btn" onclick="selectRound(${state.selectedRound + 1})" ${state.selectedRound >= TOTAL_ROUNDS || state.roundLoading ? "disabled" : ""} style="min-width:38px;height:38px;opacity:${state.selectedRound >= TOTAL_ROUNDS ? 0.4 : 1};" title="Giornata successiva">▶</button>
+      </div>
+    </div>
   `;
+
+  if (state.roundLoading) {
+    html += `
+      <div class="card empty-box">
+        <div style="font-size:24px;margin-bottom:6px;">⏳</div>
+        <strong>Caricamento ${state.selectedRound}ª Giornata...</strong>
+        <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">Recupero calendario, punteggi e parziali ufficiali LNP.</p>
+      </div>
+    `;
+    return html;
+  }
 
   if (matches.length === 0) {
     html += `
       <div class="card empty-box">
         <div style="font-size:28px;margin-bottom:8px;">📅</div>
-        <strong>Nessuna partita presente nella scheda "Partite"</strong>
-        <p style="margin:6px 0 0;">Inserisci le sfide della prossima giornata nella scheda <em>Partite</em> del tuo Google Foglio per visualizzare qui orari e probabili quintetti iniziali.</p>
+        <strong>Nessuna partita trovata per la ${state.selectedRound}ª Giornata</strong>
+        <p style="margin:6px 0 0;">${state.favOnly ? "Nessuna delle tue squadre preferite corrisponde al filtro attivo." : "Il calendario di questa giornata non è ancora stato pubblicato dal server LNP oppure non è disponibile offline."}</p>
       </div>
     `;
     return html;
@@ -593,16 +726,21 @@ function renderGiornata() {
     };
 
     const isLive = m.stato_partita === "live";
+    const hasQuintetti = (m.quintetto_casa && m.quintetto_casa.length > 0) || (m.quintetto_trasferta && m.quintetto_trasferta.length > 0);
     const liveParts = [m.period, m.clock].filter(Boolean);
     const liveSubLabel = isLive
       ? `🔴 LIVE${liveParts.length ? " • " + escapeHtml(liveParts.join(" ")) : ""}`
       : "FINALE";
 
+    const headerRightLabel = isLive
+      ? "Aggiornamento live"
+      : (hasQuintetti ? "Probabili Quintetti" : (m.risultato ? "Risultato Ufficiale" : "In programma"));
+
     html += `
       <div class="card">
         <div class="card-header" style="margin-bottom:8px;">
           <span class="badge b-role">⏰ ${escapeHtml(m.data_ora)}</span>
-          <span class="p-sub">${isLive ? "Aggiornamento live" : "Probabili Quintetti"}</span>
+          <span class="p-sub">${headerRightLabel}</span>
         </div>
         <div class="match-teams">
           <div class="m-team">
@@ -621,16 +759,18 @@ function renderGiornata() {
           </div>
         </div>
         ${renderQuartersBar(m)}
-        <div class="quintetto-grid">
-          <div class="q-col">
-            <h4>${escapeHtml(m.casa)}</h4>
-            ${renderSide(m.casa, m.quintetto_casa)}
+        ${hasQuintetti ? `
+          <div class="quintetto-grid">
+            <div class="q-col">
+              <h4>${escapeHtml(m.casa)}</h4>
+              ${renderSide(m.casa, m.quintetto_casa)}
+            </div>
+            <div class="q-col">
+              <h4>${escapeHtml(m.trasferta)}</h4>
+              ${renderSide(m.trasferta, m.quintetto_trasferta)}
+            </div>
           </div>
-          <div class="q-col">
-            <h4>${escapeHtml(m.trasferta)}</h4>
-            ${renderSide(m.trasferta, m.quintetto_trasferta)}
-          </div>
-        </div>
+        ` : ""}
       </div>
     `;
   });
