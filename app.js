@@ -1196,20 +1196,21 @@ function openPlayerModal(id) {
 }
 
 function openSettingsModal() {
-  document.getElementById("cfgGiocatori").value = state.urls.giocatori || "";
-  document.getElementById("cfgPartite").value = state.urls.partite || "";
-  document.getElementById("cfgNotizie").value = state.urls.notizie || "";
+  const masked = "********************************";
+  ["cfgGiocatori", "cfgPartite", "cfgNotizie"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.value = masked;
+    el.readOnly = true;
+    el.disabled = true;
+    el.style.opacity = "0.75";
+    el.style.cursor = "not-allowed";
+  });
   document.getElementById("settingsModal").classList.add("open");
 }
 function saveSettings() {
-  state.urls = {
-    giocatori: document.getElementById("cfgGiocatori").value.trim(),
-    partite: document.getElementById("cfgPartite").value.trim(),
-    notizie: document.getElementById("cfgNotizie").value.trim()
-  };
-  localStorage.setItem("flnp_urls", JSON.stringify(state.urls));
+  // Caselle bloccate e oscurate: impedisce di sovrascrivere i link reali
   closeModal("settingsModal");
-  loadAllData(true);
 }
 function resetSettings() {
   state.urls = { ...DEFAULT_URLS };
