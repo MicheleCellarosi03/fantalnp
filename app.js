@@ -289,17 +289,14 @@ function betScore(p, roleAvgFpt, roleAvgCrediti) {
   const probFactor = Math.max(0.25, (p.prob_gioco || 0) / 100);
   const statusPenalty = p.stato === "GTD" ? 0.78 : 1.0;
 
-  // Bonus se costa pochi crediti (quando presenti) oppure se è sotto la fascia dei super-top
   let valueBonus = 1.0;
   if (p.crediti !== null && roleAvgCrediti > 0) {
     valueBonus = p.crediti <= roleAvgCrediti ? 1.35 : 0.75;
   } else if (p.media_fpt !== null && roleAvgFpt > 0) {
-    // Premia giocatori di fascia medio-bassa / media (non i più cari/forti assoluti)
     const ratio = p.media_fpt / roleAvgFpt;
     valueBonus = (ratio >= 0.65 && ratio <= 1.12) ? 1.35 : 0.80;
   }
 
-  // Bonus forma recente (ultime partite sopra la media)
   let formBonus = 0;
   if (p.ultime_3 !== null) {
     const base = p.media_fpt !== null ? p.media_fpt : roleAvgFpt;
@@ -324,7 +321,6 @@ function computeIdealLineup() {
   const avail = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
   const hasStats = avail.some(p => p.media_fpt !== null || p.ultime_3 !== null);
 
-  // Medie per ruolo (per distinguere TOP vs SCOMMESSE)
   const roleStats = {};
   ["G", "A", "C"].forEach(role => {
     const list = avail.filter(p => p.ruolo === role);
@@ -344,7 +340,6 @@ function computeIdealLineup() {
   const usedTeams = new Set();
   const counts = { G: 0, A: 0, C: 0 };
 
-  // 1. Inserisci prima eventuali giocatori bloccati dall'utente
   locked.forEach(p => {
     if (counts[p.ruolo] < req[p.ruolo]) {
       picked.push({ ...p, locked: true, tier: "TOP", exp: expectedScore(p) });
@@ -353,14 +348,12 @@ function computeIdealLineup() {
     }
   });
 
-  // 2. Costruisci gli slot rimanenti bilanciando 3 TOP + 2 SCOMMESSE (sempre 5 squadre diverse!)
   const remainingSlots = [];
   ["G", "A", "C"].forEach(role => {
     const needed = req[role] - counts[role];
     for (let i = 0; i < needed; i++) remainingSlots.push(role);
   });
 
-  // Assegna 2 slot come SCOMMESSA e i restanti come TOP
   const targetBets = Math.min(2, remainingSlots.length);
   const slotTiers = remainingSlots.map((role, idx) => ({
     role,
@@ -374,7 +367,6 @@ function computeIdealLineup() {
       !picked.some(x => x.id === p.id) &&
       !usedTeams.has(p.squadra)
     );
-    // Fallback solo se non ci sono più squadre diverse disponibili
     const candidatesRaw = pool.length > 0
       ? pool
       : avail.filter(p => p.ruolo === role && !picked.some(x => x.id === p.id));
@@ -408,7 +400,6 @@ function computeIdealLineup() {
     }
   });
 
-  // Capitano = miglior giocatore TOP nel quintetto
   let capId = null;
   if (picked.length > 0) {
     const tops = picked.filter(p => p.tier === "TOP");
@@ -417,7 +408,6 @@ function computeIdealLineup() {
     capId = best.id;
   }
 
-  // Miglior coach disponibile (varia se media_fpt è vuota, evita di fissarsi su Avellino)
   let bestCoach = null;
   if (state.includeCoach) {
     const coaches = state.players
@@ -466,7 +456,7 @@ function renderGiornata() {
     matches = matches.filter(m => state.favTeams.has(m.casa) || state.favTeams.has(m.trasferta));
   }
 
-  const outCount = state.players.filter(p => p.stato === "OUT").length;
+  const outCount = state.players.filter(p => p.stato === "OUT" && !/non più a roster|svincolato/i.test(p.note_fisiche || "")).length;
   const gtdCount = state.players.filter(p => p.stato === "GTD").length;
   const teamCount = getTeams().length;
 
@@ -595,15 +585,18 @@ function renderRoster() {
   `;
 
   if (state.rosterSub === "infermeria") {
-    let list = state.players.filter(p => p.stato === "OUT" || p.stato === "GTD");
+    const isInjured = p => (p.stato === "OUT" || p.stato === "GTD") &&
+      !/non più a roster|svincolato/i.test(p.note_fisiche || "");
+    const injuredAll = state.players.filter(isInjured);
+    let list = injuredAll;
     if (state.injuryFilter !== "ALL") list = list.filter(p => p.stato === state.injuryFilter);
     if (state.favOnly) list = list.filter(isFavPlayer);
 
     html += `
       <div class="chips">
-        <button class="chip ${state.injuryFilter === 'ALL' ? 'active' : ''}" onclick="state.injuryFilter='ALL';render()">Tutti (${state.players.filter(p => p.stato !== 'TIT').length})</button>
-        <button class="chip ${state.injuryFilter === 'OUT' ? 'active' : ''}" onclick="state.injuryFilter='OUT';render()">🔴 Solo OUT (${state.players.filter(p => p.stato === 'OUT').length})</button>
-        <button class="chip ${state.injuryFilter === 'GTD' ? 'active' : ''}" onclick="state.injuryFilter='GTD';render()">🟡 Solo GTD (${state.players.filter(p => p.stato === 'GTD').length})</button>
+        <button class="chip ${state.injuryFilter === 'ALL' ? 'active' : ''}" onclick="state.injuryFilter='ALL';render()">Tutti (${injuredAll.length})</button>
+        <button class="chip ${state.injuryFilter === 'OUT' ? 'active' : ''}" onclick="state.injuryFilter='OUT';render()">🔴 Solo OUT (${injuredAll.filter(p => p.stato === 'OUT').length})</button>
+        <button class="chip ${state.injuryFilter === 'GTD' ? 'active' : ''}" onclick="state.injuryFilter='GTD';render()">🟡 Solo GTD (${injuredAll.filter(p => p.stato === 'GTD').length})</button>
       </div>
       <div class="card">
     `;
