@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fantalnp-a2-v3';
+const CACHE_NAME = 'fantalnp-a2-v4';
 const APP_SHELL = [
   './',
   './index.html',
