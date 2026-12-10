@@ -7,6 +7,11 @@ const DEFAULT_URLS = {
   notizie: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=1650409017&single=true&output=csv"
 };
 
+// Ponte Google Apps Script per risultati, parziali 1Q-4Q e minutaggio reale LNP
+const LIVE_BRIDGE_URL = "https://script.google.com/macros/s/AKfycbxL_sh_myEYUNYH9leI62jL1RGoRWWhtiiVNe1ORqaL6ATuFlmwn8pOleU7BmnbZDsHXg/exec";
+const LIVE_REFRESH_MS = 30000; // 30 secondi durante le partite in corso
+let liveRefreshTimer = null;
+
 const MODULES = {
   "2-2-1": { G: 2, A: 2, C: 1 },
   "1-2-2": { G: 1, A: 2, C: 2 },
@@ -137,7 +142,10 @@ async function loadAllData(forceToast = false) {
         quintetto_trasferta: (r.quintetto_trasferta || "").split(",").map(s => s.trim()).filter(Boolean),
         risultato: r.risultato || "",
         stato_partita: (r.stato_partita || "").toLowerCase(),
-        round: r.round || ""
+        round: r.round || "",
+        quarti: [],
+        clock: "",
+        period: ""
       }));
 
     const news = rawNews
@@ -159,8 +167,9 @@ async function loadAllData(forceToast = false) {
     state.news = news;
     state.lastSync = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
 
-    // Prova ad aggiornare i risultati in tempo reale direttamente dall'API LNP
+    // Aggiorna risultati, parziali dei 4 quarti e minutaggio live dal ponte Apps Script
     await overlayLiveScoresLNP();
+    scheduleLiveAutoRefresh();
 
     localStorage.setItem("flnp_cache_v1", JSON.stringify({
       players, matches, news, lastSync: state.lastSync
@@ -202,6 +211,41 @@ function teamMatchesLNP(sheetTeam, lnpTeam) {
 async function overlayLiveScoresLNP() {
   if (!state.matches || state.matches.length === 0) return;
   const round = state.matches.find(m => m.round)?.round || "13";
+
+  // 1. Prova prima il Ponte Live Apps Script (include 1Q-4Q + minutaggio reale)
+  if (LIVE_BRIDGE_URL) {
+    try {
+      const bridgeUrl = `${LIVE_BRIDGE_URL}?round=${encodeURIComponent(round)}&_t=${Date.now()}`;
+      const res = await fetch(bridgeUrl, { cache: "no-store" });
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows) && rows.length > 0) {
+          state.matches.forEach(m => {
+            const found = rows.find(r =>
+              teamMatchesLNP(m.casa, r.casa) &&
+              teamMatchesLNP(m.trasferta, r.trasferta)
+            );
+            if (!found) return;
+            const sh = Number(found.score_home || 0);
+            const sa = Number(found.score_away || 0);
+            const st = String(found.status || "").toLowerCase();
+            if (sh > 0 || sa > 0 || st === "live" || st === "ended" || st === "final" || st === "finished") {
+              m.risultato = `${sh} - ${sa}`;
+              m.stato_partita = st === "live" ? "live" : "finale";
+              m.quarti = Array.isArray(found.quarti) ? found.quarti : [];
+              m.clock = found.clock ? String(found.clock).trim() : "";
+              m.period = found.period ? String(found.period).trim() : "";
+            }
+          });
+          return;
+        }
+      }
+    } catch (e) {
+      // Prosegue col fallback diretto LNP
+    }
+  }
+
+  // 2. Fallback diretto all'API LNP (solo punteggio totale se il ponte non risponde)
   try {
     const url = `https://lnpstat.domino.it/getstatisticsfiles?task=schedule&year=x2627&league=ita2&round=${encodeURIComponent(round)}&_t=${Date.now()}`;
     const res = await fetch(url, { cache: "no-store" });
@@ -226,6 +270,32 @@ async function overlayLiveScoresLNP() {
   } catch (e) {
     // Fallback silenzioso ai dati del Google Foglio se bloccato da CORS/offline
   }
+}
+
+// Auto-aggiornamento ogni 30 secondi quando ci sono partite LIVE in corso
+function scheduleLiveAutoRefresh() {
+  if (liveRefreshTimer) {
+    clearInterval(liveRefreshTimer);
+    liveRefreshTimer = null;
+  }
+  const hasLive = state.matches.some(m => m.stato_partita === "live");
+  if (!hasLive) return;
+
+  liveRefreshTimer = setInterval(async () => {
+    await overlayLiveScoresLNP();
+    state.lastSync = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    const syncText = document.getElementById("syncText");
+    if (syncText) {
+      syncText.textContent = `🔴 Live LNP • ${state.players.length} profili • Agg. ${state.lastSync}`;
+    }
+    if (state.tab === "giornata") {
+      render();
+    }
+    if (!state.matches.some(m => m.stato_partita === "live")) {
+      clearInterval(liveRefreshTimer);
+      liveRefreshTimer = null;
+    }
+  }, LIVE_REFRESH_MS);
 }
 
 // Preferiti in locale
@@ -450,6 +520,32 @@ function render() {
   else if (state.tab === "stats") root.innerHTML = renderStats();
 }
 
+function renderQuartersBar(m) {
+  const quarti = Array.isArray(m.quarti) ? m.quarti : [];
+  const isLive = m.stato_partita === "live";
+  if (quarti.length === 0 && !isLive) return "";
+
+  const totalCols = Math.max(4, quarti.length);
+  const cols = [];
+  for (let i = 0; i < totalCols; i++) {
+    const lbl = i < 4 ? `${i + 1}°Q` : `OT${i - 3}`;
+    const val = quarti[i] ? quarti[i].replace(/\s*-\s*/, " - ") : "—";
+    const isCurrent = isLive && i === Math.max(0, quarti.length - 1);
+    cols.push(`
+      <div style="text-align:center;padding:5px 4px;border-radius:8px;background:var(--bg);border:1px solid ${isCurrent ? 'rgba(239,68,68,0.65)' : 'var(--border)'};">
+        <div style="font-size:9px;font-weight:800;color:${isCurrent ? '#f87171' : 'var(--muted)'};letter-spacing:0.3px;">${lbl}</div>
+        <div style="font-size:11px;font-weight:800;margin-top:2px;color:${val === '—' ? 'var(--muted)' : 'inherit'};">${escapeHtml(val)}</div>
+      </div>
+    `);
+  }
+
+  return `
+    <div style="display:grid;grid-template-columns:repeat(${totalCols}, 1fr);gap:6px;margin:8px 0 10px;">
+      ${cols.join("")}
+    </div>
+  `;
+}
+
 function renderGiornata() {
   let matches = state.matches;
   if (state.favOnly) {
@@ -496,11 +592,17 @@ function renderGiornata() {
       }).join("");
     };
 
+    const isLive = m.stato_partita === "live";
+    const liveParts = [m.period, m.clock].filter(Boolean);
+    const liveSubLabel = isLive
+      ? `🔴 LIVE${liveParts.length ? " • " + escapeHtml(liveParts.join(" ")) : ""}`
+      : "FINALE";
+
     html += `
       <div class="card">
         <div class="card-header" style="margin-bottom:8px;">
           <span class="badge b-role">⏰ ${escapeHtml(m.data_ora)}</span>
-          <span class="p-sub">Probabili Quintetti</span>
+          <span class="p-sub">${isLive ? "Aggiornamento live" : "Probabili Quintetti"}</span>
         </div>
         <div class="match-teams">
           <div class="m-team">
@@ -508,9 +610,9 @@ function renderGiornata() {
             ${escapeHtml(m.casa)}
           </div>
           ${m.risultato ? `
-            <div style="text-align:center;min-width:68px;">
-              <div style="font-size:15px;font-weight:900;color:${m.stato_partita === 'live' ? '#f87171' : 'var(--accent)'};letter-spacing:0.5px;">${escapeHtml(m.risultato)}</div>
-              <div style="font-size:9px;font-weight:800;text-transform:uppercase;color:${m.stato_partita === 'live' ? '#ef4444' : 'var(--muted)'};">${m.stato_partita === 'live' ? '🔴 LIVE' : 'FINALE'}</div>
+            <div style="text-align:center;min-width:86px;">
+              <div style="font-size:16px;font-weight:900;color:${isLive ? '#f87171' : 'var(--accent)'};letter-spacing:0.5px;">${escapeHtml(m.risultato)}</div>
+              <div style="font-size:9px;font-weight:800;text-transform:uppercase;color:${isLive ? '#ef4444' : 'var(--muted)'};margin-top:2px;">${liveSubLabel}</div>
             </div>
           ` : `<div class="m-vs">VS</div>`}
           <div class="m-team right">
@@ -518,6 +620,7 @@ function renderGiornata() {
             <button class="fav-star ${state.favTeams.has(m.trasferta) ? 'on' : ''}" onclick="toggleFavTeam('${escapeAttr(m.trasferta)}', event)">★</button>
           </div>
         </div>
+        ${renderQuartersBar(m)}
         <div class="quintetto-grid">
           <div class="q-col">
             <h4>${escapeHtml(m.casa)}</h4>
