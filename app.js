@@ -7,7 +7,7 @@ const DEFAULT_URLS = {
   notizie: "https://docs.google.com/spreadsheets/d/e/2PACX-1vQdifOSnngLOKih-2hsSMFoSv49Ys-51DC7j7TCrnTvXXvdw-orw05BMFmAXyuX5ICf4EJ6epvXufct/pub?gid=1650409017&single=true&output=csv"
 };
 
-// Ponte Google Apps Script per risultati, parziali 1Q-4Q e minutaggio reale LNP
+// Ponte Google Apps Script per risultati, parziali 1Q-4Q, minutaggio e roster ufficiali LNP
 const LIVE_BRIDGE_URL = "https://script.google.com/macros/s/AKfycbxL_sh_myEYUNYH9leI62jL1RGoRWWhtiiVNe1ORqaL6ATuFlmwn8pOleU7BmnbZDsHXg/exec";
 const LIVE_REFRESH_MS = 30000; // 30 secondi durante le partite in corso
 const TOTAL_ROUNDS = 38;       // Serie A2 a 20 squadre: 38 giornate (19 andata + 19 ritorno)
@@ -146,6 +146,8 @@ async function loadAllData(forceToast = false) {
         trasferta: r.trasferta,
         quintetto_casa: (r.quintetto_casa || "").split(",").map(s => s.trim()).filter(Boolean),
         quintetto_trasferta: (r.quintetto_trasferta || "").split(",").map(s => s.trim()).filter(Boolean),
+        roster_casa: [],
+        roster_trasferta: [],
         risultato: r.risultato || "",
         stato_partita: (r.stato_partita || "").toLowerCase(),
         round: parseInt(r.round, 10) || 13,
@@ -231,7 +233,7 @@ function resolveSheetTeamName(lnpName) {
 async function fetchRoundFromLNP(roundNum) {
   let rows = null;
 
-  // 1. Ponte Live Apps Script (include parziali 1Q-4Q e minutaggio live)
+  // 1. Ponte Live Apps Script (include parziali 1Q-4Q, minutaggio live e roster ufficiali da tabellino)
   if (LIVE_BRIDGE_URL) {
     try {
       const bridgeUrl = `${LIVE_BRIDGE_URL}?round=${encodeURIComponent(roundNum)}&_t=${Date.now()}`;
@@ -250,7 +252,9 @@ async function fetchRoundFromLNP(roundNum) {
             time: r.time || "",
             quarti: Array.isArray(r.quarti) ? r.quarti : [],
             clock: r.clock ? String(r.clock).trim() : "",
-            period: r.period ? String(r.period).trim() : ""
+            period: r.period ? String(r.period).trim() : "",
+            roster_casa: Array.isArray(r.roster_casa) ? r.roster_casa : [],
+            roster_trasferta: Array.isArray(r.roster_trasferta) ? r.roster_trasferta : []
           }));
         }
       }
@@ -279,10 +283,11 @@ async function fetchRoundFromLNP(roundNum) {
               time: r.time || "",
               quarti: [],
               clock: "",
-              period: ""
+              period: "",
+              roster_casa: [],
+              roster_trasferta: []
             }));
           } else {
-            // Integra date e orari ufficiali se il ponte non li ha ancora restituiti
             rows.forEach(item => {
               const d = direct.find(x => (item.gameid && x.gameid === item.gameid) || (teamMatchesLNP(item.casa, x.teamname_home) && teamMatchesLNP(item.trasferta, x.teamname_away)));
               if (d) {
@@ -315,9 +320,9 @@ async function loadRoundMatches(roundNum, forceRefresh = false) {
   let built = [];
 
   if (isSheetRound) {
-    // Giornata del Google Foglio: mantieni probabili quintetti + applica risultati/quarti/live reali LNP
+    // Giornata del Google Foglio: mantieni probabili quintetti + applica risultati/quarti/live/roster reali LNP
     built = state.sheetMatches.map(m => {
-      const copy = { ...m, quarti: [], clock: "", period: "" };
+      const copy = { ...m, quarti: [], clock: "", period: "", roster_casa: [], roster_trasferta: [] };
       const found = lnpRows.find(r =>
         teamMatchesLNP(copy.casa, r.casa) &&
         teamMatchesLNP(copy.trasferta, r.trasferta)
@@ -331,6 +336,8 @@ async function loadRoundMatches(roundNum, forceRefresh = false) {
           copy.quarti = found.quarti || [];
           copy.clock = found.clock || "";
           copy.period = found.period || "";
+          copy.roster_casa = found.roster_casa || [];
+          copy.roster_trasferta = found.roster_trasferta || [];
         }
         if ((!copy.data_ora || copy.data_ora === "Prossimo turno") && (found.date || found.time)) {
           copy.data_ora = [found.date, found.time].filter(Boolean).join(" ");
@@ -350,6 +357,8 @@ async function loadRoundMatches(roundNum, forceRefresh = false) {
         trasferta: resolveSheetTeamName(r.trasferta),
         quintetto_casa: [],
         quintetto_trasferta: [],
+        roster_casa: r.roster_casa || [],
+        roster_trasferta: r.roster_trasferta || [],
         risultato: isPlayedOrLive ? `${r.score_home} - ${r.score_away}` : "",
         stato_partita: r.status === "live" ? "live" : (isPlayedOrLive ? "finale" : "programmata"),
         round: rNum,
@@ -598,10 +607,17 @@ function computeIdealLineup() {
   return { picked, capId, bestCoach, hasStats };
 }
 
-// Trova un giocatore dal cognome nel quintetto partita
-function matchPlayerBySurname(team, surname) {
-  const s = surname.toLowerCase();
-  return state.players.find(p => p.squadra === team && p.nome.toLowerCase().includes(s));
+// Trova un giocatore dal nome o cognome nel quintetto/tabellino partita
+function matchPlayerBySurname(team, nameOrSurname) {
+  const raw = String(nameOrSurname || "").toLowerCase().trim();
+  if (!raw) return null;
+  const parts = raw.split(/\s+/).filter(Boolean);
+  const last = parts[parts.length - 1];
+  return state.players.find(p => {
+    if (p.squadra !== team) return false;
+    const pn = p.nome.toLowerCase();
+    return pn.includes(raw) || raw.includes(pn) || (last && last.length >= 3 && pn.includes(last));
+  });
 }
 
 // =========================================================================
@@ -691,7 +707,7 @@ function renderGiornata() {
       <div class="card empty-box">
         <div style="font-size:24px;margin-bottom:6px;">⏳</div>
         <strong>Caricamento ${state.selectedRound}ª Giornata...</strong>
-        <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">Recupero calendario, punteggi e parziali ufficiali LNP.</p>
+        <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">Recupero calendario, punteggi, parziali e roster ufficiali LNP.</p>
       </div>
     `;
     return html;
@@ -709,7 +725,7 @@ function renderGiornata() {
   }
 
   matches.forEach(m => {
-    const renderSide = (team, names) => {
+    const renderQuintettoSide = (team, names) => {
       if (!names.length) return `<div class="p-sub">Quintetto in attesa</div>`;
       return names.map(n => {
         const p = matchPlayerBySurname(team, n);
@@ -725,7 +741,25 @@ function renderGiornata() {
       }).join("");
     };
 
+    const renderOfficialRosterSide = (team, entries) => {
+      if (!entries.length) return `<div class="p-sub">Tabellino non disponibile</div>`;
+      return entries.map(entry => {
+        const nome = typeof entry === "string" ? entry : (entry.nome || "");
+        const punti = (typeof entry === "object" && entry.punti !== undefined && entry.punti !== null) ? entry.punti : null;
+        const p = matchPlayerBySurname(team, nome);
+        const role = p ? p.ruolo : "";
+        const onclick = p ? `onclick="openPlayerModal('${p.id}')"` : "";
+        return `
+          <div class="q-player" ${onclick} style="${p ? 'cursor:pointer' : ''}">
+            <span>${role ? `<strong style="color:var(--muted)">${role}</strong> ` : ""}${escapeHtml(nome)}</span>
+            ${punti !== null ? `<span class="badge b-role" style="font-weight:800;">${escapeHtml(String(punti))} pt</span>` : ""}
+          </div>
+        `;
+      }).join("");
+    };
+
     const isLive = m.stato_partita === "live";
+    const hasOfficialRosters = (m.roster_casa && m.roster_casa.length > 0) || (m.roster_trasferta && m.roster_trasferta.length > 0);
     const hasQuintetti = (m.quintetto_casa && m.quintetto_casa.length > 0) || (m.quintetto_trasferta && m.quintetto_trasferta.length > 0);
     const liveParts = [m.period, m.clock].filter(Boolean);
     const liveSubLabel = isLive
@@ -734,7 +768,7 @@ function renderGiornata() {
 
     const headerRightLabel = isLive
       ? "Aggiornamento live"
-      : (hasQuintetti ? "Probabili Quintetti" : (m.risultato ? "Risultato Ufficiale" : "In programma"));
+      : (hasOfficialRosters ? "Roster Ufficiali" : (hasQuintetti ? "Probabili Quintetti" : (m.risultato ? "Risultato Ufficiale" : "In programma")));
 
     html += `
       <div class="card">
@@ -759,18 +793,29 @@ function renderGiornata() {
           </div>
         </div>
         ${renderQuartersBar(m)}
-        ${hasQuintetti ? `
+        ${hasOfficialRosters ? `
           <div class="quintetto-grid">
             <div class="q-col">
               <h4>${escapeHtml(m.casa)}</h4>
-              ${renderSide(m.casa, m.quintetto_casa)}
+              ${renderOfficialRosterSide(m.casa, m.roster_casa)}
             </div>
             <div class="q-col">
               <h4>${escapeHtml(m.trasferta)}</h4>
-              ${renderSide(m.trasferta, m.quintetto_trasferta)}
+              ${renderOfficialRosterSide(m.trasferta, m.roster_trasferta)}
             </div>
           </div>
-        ` : ""}
+        ` : (hasQuintetti ? `
+          <div class="quintetto-grid">
+            <div class="q-col">
+              <h4>${escapeHtml(m.casa)}</h4>
+              ${renderQuintettoSide(m.casa, m.quintetto_casa)}
+            </div>
+            <div class="q-col">
+              <h4>${escapeHtml(m.trasferta)}</h4>
+              ${renderQuintettoSide(m.trasferta, m.quintetto_trasferta)}
+            </div>
+          </div>
+        ` : "")}
       </div>
     `;
   });
