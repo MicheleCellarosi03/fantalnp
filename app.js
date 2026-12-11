@@ -1206,17 +1206,24 @@ function openSettingsModal() {
     el.style.opacity = "0.75";
     el.style.cursor = "not-allowed";
   });
-  document.getElementById("settingsModal").classList.add("open");
+  const modal = document.getElementById("settingsModal");
+  if (modal) {
+    // Rende non cliccabili i due tasti in fondo mantenendoli graficamente identici
+    modal.querySelectorAll("button:not(.close-btn)").forEach(btn => {
+      btn.style.pointerEvents = "none";
+      btn.setAttribute("tabindex", "-1");
+      btn.setAttribute("aria-disabled", "true");
+    });
+    modal.classList.add("open");
+  }
 }
 function saveSettings() {
-  // Caselle bloccate e oscurate: impedisce di sovrascrivere i link reali
-  closeModal("settingsModal");
+  // Disabilitato: nessuna azione al clic
+  return;
 }
 function resetSettings() {
-  state.urls = { ...DEFAULT_URLS };
-  localStorage.setItem("flnp_urls", JSON.stringify(state.urls));
-  openSettingsModal();
-  loadAllData(true);
+  // Disabilitato: nessuna azione al clic
+  return;
 }
 function openInstallModal() {
   document.getElementById("installModal").classList.add("open");
