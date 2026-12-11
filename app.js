@@ -35,6 +35,7 @@ const state = {
   newsCat: "Tutte",
   favOnly: false,
   module: localStorage.getItem("flnp_module") || "2-2-1",
+  idealStrategy: localStorage.getItem("flnp_strategy") || "bilanciato",
   includeCoach: localStorage.getItem("flnp_coach") !== "false",
   idealSeed: Math.floor(Math.random() * 10000),
   lockedIds: JSON.parse(localStorage.getItem("flnp_locked") || "[]"),
@@ -458,6 +459,48 @@ function getTeams() {
   return [...new Set(state.players.map(p => p.squadra))].sort();
 }
 
+const IDEAL_STRATEGIES = {
+  sicuro: {
+    id: "sicuro",
+    label: "🛡️ Sicuro",
+    mixLabel: "3 Top + 2 Media • Zero GTD",
+    desc: "Esclude i giocatori GTD e punta su titolari solidi con alta media stagionale e fattore campo.",
+    allowGtd: false,
+    slotPlan: ["TOP", "TOP", "TOP", "MEDIA", "MEDIA"],
+    u3Weight: 0.25,
+    homeBonus: 1.6,
+    starterBonus: 2.0,
+    injuryTeammateBonus: 0.8,
+    jitterScale: 1.2
+  },
+  bilanciato: {
+    id: "bilanciato",
+    label: "⚖️ Bilanciato",
+    mixLabel: "2 Top + 2 Media + 1 Scommessa",
+    desc: "Equilibrio naturale tra fasce di rendimento: 2 certezze, 2 fascia media e 1 scommessa ad alto potenziale.",
+    allowGtd: true,
+    slotPlan: ["TOP", "TOP", "MEDIA", "MEDIA", "SCOMMESSA"],
+    u3Weight: 0.45,
+    homeBonus: 1.5,
+    starterBonus: 1.8,
+    injuryTeammateBonus: 1.6,
+    jitterScale: 1.6
+  },
+  forma: {
+    id: "forma",
+    label: "📈 Forma U3",
+    mixLabel: "2 Top + 1 Media + 2 Scommesse",
+    desc: "Pesa molto le ultime 3 gare (U3) e spinge chi guadagna minuti grazie a compagni OUT nello stesso ruolo.",
+    allowGtd: true,
+    slotPlan: ["TOP", "TOP", "MEDIA", "SCOMMESSA", "SCOMMESSA"],
+    u3Weight: 0.80,
+    homeBonus: 1.3,
+    starterBonus: 1.5,
+    injuryTeammateBonus: 2.4,
+    jitterScale: 1.8
+  }
+};
+
 // Hash deterministico per variare le scelte senza mai bloccarsi sull'ordine alfabetico
 function seededJitter(str, seed) {
   let h = (seed || 1) * 2654435761;
@@ -467,45 +510,124 @@ function seededJitter(str, seed) {
   return ((h >>> 0) % 1000) / 1000; // 0.000 .. 0.999
 }
 
-// Calcolo punteggio prestazione attesa (TOP)
-function expectedScore(p) {
-  if (p.stato === "OUT") return -999;
-  const baseFpt = p.media_fpt !== null ? p.media_fpt : 10.0;
-  const recentBoost = (p.ultime_3 !== null && p.media_fpt !== null)
-    ? (p.ultime_3 - p.media_fpt) * 0.45
-    : (p.ultime_3 !== null ? (p.ultime_3 - 10) * 0.35 : 0);
-  const probFactor = Math.max(0.25, (p.prob_gioco || 0) / 100);
-  const statusPenalty = p.stato === "GTD" ? 0.80 : 1.0;
-  const favBoost = state.favPlayers.has(p.id) ? 0.35 : 0;
-  return +((baseFpt + recentBoost) * probFactor * statusPenalty + favBoost).toFixed(2);
+// Costruisce il contesto reale della giornata: Casa/Trasferta, Probabili Quintetti, Compagni OUT per ruolo
+function buildRoundContext() {
+  const refMatches = state.sheetMatches.length > 0 ? state.sheetMatches : state.matches;
+  const homeTeams = [];
+  const awayTeams = [];
+  const starterIds = new Set();
+
+  refMatches.forEach(m => {
+    if (m.casa) homeTeams.push(m.casa);
+    if (m.trasferta) awayTeams.push(m.trasferta);
+    (m.quintetto_casa || []).forEach(n => {
+      const p = matchPlayerBySurname(m.casa, n);
+      if (p) starterIds.add(p.id);
+    });
+    (m.quintetto_trasferta || []).forEach(n => {
+      const p = matchPlayerBySurname(m.trasferta, n);
+      if (p) starterIds.add(p.id);
+    });
+  });
+
+  const injuredByTeamRole = {};
+  state.players.forEach(p => {
+    if (p.ruolo === "COACH" || p.stato !== "OUT") return;
+    if (/non più a roster|svincolato/i.test(p.note_fisiche || "")) return;
+    const key = normTeamName(p.squadra) + "|" + p.ruolo;
+    injuredByTeamRole[key] = (injuredByTeamRole[key] || 0) + 1;
+  });
+
+  return { homeTeams, awayTeams, starterIds, injuredByTeamRole };
 }
 
-// Calcolo punteggio SCOMMESSA (basso costo / fascia media + forma recente in crescita)
-function betScore(p, roleAvgFpt, roleAvgCrediti) {
-  if (p.stato === "OUT") return -999;
+function getPlayerRoundContext(p, ctx) {
+  const isHome = ctx.homeTeams.some(t => teamMatchesLNP(p.squadra, t));
+  const isAway = !isHome && ctx.awayTeams.some(t => teamMatchesLNP(p.squadra, t));
+  const isStarter = ctx.starterIds.has(p.id);
+  const teammateOutCount = ctx.injuredByTeamRole[normTeamName(p.squadra) + "|" + p.ruolo] || 0;
+  const trendDelta = (p.ultime_3 !== null && p.media_fpt !== null)
+    ? +(p.ultime_3 - p.media_fpt).toFixed(1)
+    : null;
+  return { isHome, isAway, isStarter, teammateOutCount, trendDelta };
+}
+
+// Stima automatica delle fasce (TOP / MEDIA / SCOMMESSA) ruolo per ruolo dai FPT reali
+function buildRoleTierStats(avail) {
+  const stats = {};
+  ["G", "A", "C"].forEach(role => {
+    const list = avail.filter(p => p.ruolo === role);
+    const fpts = list
+      .map(p => p.media_fpt)
+      .filter(v => v !== null && Number.isFinite(v))
+      .sort((a, b) => b - a);
+    const avgFpt = fpts.length ? fpts.reduce((a, b) => a + b, 0) / fpts.length : 10.0;
+    const p25 = fpts.length ? fpts[Math.floor((fpts.length - 1) * 0.25)] : 14.0;
+    const p70 = fpts.length ? fpts[Math.floor((fpts.length - 1) * 0.70)] : 7.0;
+    stats[role] = { avgFpt, p25, p70, count: fpts.length };
+  });
+  return stats;
+}
+
+function classifyAutoTier(p, roleStat) {
+  if (p.media_fpt === null || !Number.isFinite(p.media_fpt)) return "SCOMMESSA";
+  if (p.media_fpt >= roleStat.p25) return "TOP";
+  if (p.media_fpt >= roleStat.p70) return "MEDIA";
+  return "SCOMMESSA";
+}
+
+function buildPlayerReasons(p, pCtx) {
+  const reasons = [];
+  if (pCtx.isHome) reasons.push("🏠 In casa");
+  if (pCtx.isStarter) reasons.push("🔥 Quintetto");
+  if (pCtx.trendDelta !== null && pCtx.trendDelta >= 1.5) {
+    reasons.push(`📈 +${pCtx.trendDelta.toFixed(1)} U3`);
+  }
+  if (pCtx.teammateOutCount > 0) reasons.push("🚑 Più minuti (OUT)");
+  if (reasons.length === 0 && p.media_fpt !== null) {
+    reasons.push(p.media_fpt >= 12 ? "⭐ Rendimento alto" : "📊 Solido");
+  }
+  return reasons.slice(0, 3);
+}
+
+// Calcolo punteggio prestazione attesa e punteggio di selezione per fascia/strategia
+function scoreCandidate(p, targetTier, strat, roleStat, ctx, hasStats) {
+  if (p.stato === "OUT") return { exp: -999, rankScore: -999, reasons: [] };
+  const pCtx = getPlayerRoundContext(p, ctx);
+  const baseFpt = p.media_fpt !== null ? p.media_fpt : roleStat.avgFpt;
+  const recentBoost = (p.ultime_3 !== null && p.media_fpt !== null)
+    ? (p.ultime_3 - p.media_fpt) * strat.u3Weight
+    : (p.ultime_3 !== null ? (p.ultime_3 - roleStat.avgFpt) * (strat.u3Weight * 0.7) : 0);
+
+  const homeAdd = pCtx.isHome ? strat.homeBonus : (pCtx.isAway ? -0.4 : 0);
+  const starterAdd = pCtx.isStarter ? strat.starterBonus : 0;
+  const injuryAdd = pCtx.teammateOutCount > 0
+    ? strat.injuryTeammateBonus * Math.min(2, pCtx.teammateOutCount)
+    : 0;
+
   const probFactor = Math.max(0.25, (p.prob_gioco || 0) / 100);
   const statusPenalty = p.stato === "GTD" ? 0.78 : 1.0;
+  const favBoost = state.favPlayers.has(p.id) ? 0.35 : 0;
 
-  let valueBonus = 1.0;
-  if (p.crediti !== null && roleAvgCrediti > 0) {
-    valueBonus = p.crediti <= roleAvgCrediti ? 1.35 : 0.75;
-  } else if (p.media_fpt !== null && roleAvgFpt > 0) {
-    const ratio = p.media_fpt / roleAvgFpt;
-    valueBonus = (ratio >= 0.65 && ratio <= 1.12) ? 1.35 : 0.80;
+  const exp = +((baseFpt + recentBoost + homeAdd + starterAdd + injuryAdd) * probFactor * statusPenalty + favBoost).toFixed(2);
+
+  let rankScore = exp;
+  if (targetTier === "SCOMMESSA") {
+    const surge = pCtx.trendDelta !== null ? Math.max(0, pCtx.trendDelta) * 1.45 : 0;
+    const u3Momentum = p.ultime_3 !== null ? p.ultime_3 * 0.35 : baseFpt * 0.25;
+    rankScore = (u3Momentum + surge + homeAdd + starterAdd + injuryAdd * 1.35 + favBoost) * probFactor * statusPenalty;
+  } else if (targetTier === "MEDIA") {
+    const stability = pCtx.trendDelta !== null && pCtx.trendDelta >= -1.0 ? 0.9 : 0;
+    rankScore = exp + stability;
   }
 
-  let formBonus = 0;
-  if (p.ultime_3 !== null) {
-    const base = p.media_fpt !== null ? p.media_fpt : roleAvgFpt;
-    formBonus = Math.max(0, (p.ultime_3 - base) * 1.2) + p.ultime_3 * 0.25;
-  } else if (p.media_fpt !== null) {
-    formBonus = p.media_fpt * 0.35;
-  } else {
-    formBonus = 4.0;
-  }
-
-  const jitter = seededJitter(p.id + "_bet", state.idealSeed) * 2.4;
-  return +((formBonus * valueBonus + jitter) * probFactor * statusPenalty).toFixed(2);
+  const jitter = seededJitter(p.id + "_" + targetTier + "_" + strat.id, state.idealSeed) * (hasStats ? strat.jitterScale : 6.0);
+  return {
+    exp,
+    rankScore: +(rankScore + jitter).toFixed(2),
+    reasons: buildPlayerReasons(p, pCtx),
+    pCtx
+  };
 }
 
 function regenerateIdeal() {
@@ -515,22 +637,16 @@ function regenerateIdeal() {
 
 function computeIdealLineup() {
   const req = MODULES[state.module] || MODULES["2-2-1"];
-  const avail = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
-  const hasStats = avail.some(p => p.media_fpt !== null || p.ultime_3 !== null);
+  const strat = IDEAL_STRATEGIES[state.idealStrategy] || IDEAL_STRATEGIES.bilanciato;
+  const ctx = buildRoundContext();
 
-  const roleStats = {};
-  ["G", "A", "C"].forEach(role => {
-    const list = avail.filter(p => p.ruolo === role);
-    const fpts = list.map(p => p.media_fpt).filter(v => v !== null);
-    const creds = list.map(p => p.crediti).filter(v => v !== null);
-    roleStats[role] = {
-      avgFpt: fpts.length ? fpts.reduce((a, b) => a + b, 0) / fpts.length : 10.0,
-      avgCred: creds.length ? creds.reduce((a, b) => a + b, 0) / creds.length : 0
-    };
-  });
+  const allNonOut = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
+  const avail = strat.allowGtd ? allNonOut : allNonOut.filter(p => p.stato !== "GTD");
+  const hasStats = avail.some(p => p.media_fpt !== null || p.ultime_3 !== null);
+  const roleStats = buildRoleTierStats(allNonOut);
 
   const locked = state.lockedIds
-    .map(id => avail.find(p => p.id === id))
+    .map(id => allNonOut.find(p => p.id === id))
     .filter(Boolean);
 
   const picked = [];
@@ -539,7 +655,16 @@ function computeIdealLineup() {
 
   locked.forEach(p => {
     if (counts[p.ruolo] < req[p.ruolo]) {
-      picked.push({ ...p, locked: true, tier: "TOP", exp: expectedScore(p) });
+      const rs = roleStats[p.ruolo] || { avgFpt: 10, p25: 14, p70: 7 };
+      const autoTier = classifyAutoTier(p, rs);
+      const sc = scoreCandidate(p, autoTier, strat, rs, ctx, hasStats);
+      picked.push({
+        ...p,
+        locked: true,
+        tier: autoTier,
+        exp: sc.exp,
+        reasons: sc.reasons
+      });
       counts[p.ruolo]++;
       usedTeams.add(p.squadra);
     }
@@ -551,52 +676,53 @@ function computeIdealLineup() {
     for (let i = 0; i < needed; i++) remainingSlots.push(role);
   });
 
-  const targetBets = Math.min(2, remainingSlots.length);
+  // Associa agli slot liberi il piano di fasce della strategia (TOP / MEDIA / SCOMMESSA)
+  const planTail = strat.slotPlan.slice(Math.max(0, strat.slotPlan.length - remainingSlots.length));
   const slotTiers = remainingSlots.map((role, idx) => ({
     role,
-    tier: idx >= remainingSlots.length - targetBets ? "SCOMMESSA" : "TOP"
+    tier: planTail[idx] || "MEDIA"
   }));
 
   slotTiers.forEach(({ role, tier }) => {
-    const rs = roleStats[role] || { avgFpt: 10, avgCred: 0 };
-    const pool = avail.filter(p =>
-      p.ruolo === role &&
-      !picked.some(x => x.id === p.id) &&
-      !usedTeams.has(p.squadra)
-    );
-    const candidatesRaw = pool.length > 0
-      ? pool
-      : avail.filter(p => p.ruolo === role && !picked.some(x => x.id === p.id));
+    const rs = roleStats[role] || { avgFpt: 10, p25: 14, p70: 7 };
+    const baseRolePool = avail.filter(p => p.ruolo === role && !picked.some(x => x.id === p.id));
+    if (baseRolePool.length === 0) return;
 
-    if (candidatesRaw.length === 0) return;
-
-    let chosen;
-    if (tier === "TOP") {
-      const scored = candidatesRaw.map(p => ({
-        ...p,
-        locked: false,
-        tier: "TOP",
-        exp: expectedScore(p),
-        rankScore: expectedScore(p) + seededJitter(p.id + "_top", state.idealSeed) * (hasStats ? 1.8 : 6.0)
-      })).sort((a, b) => b.rankScore - a.rankScore);
-      chosen = scored[0];
-    } else {
-      const scored = candidatesRaw.map(p => ({
-        ...p,
-        locked: false,
-        tier: "SCOMMESSA",
-        exp: expectedScore(p),
-        rankScore: betScore(p, rs.avgFpt, rs.avgCred)
-      })).sort((a, b) => b.rankScore - a.rankScore);
-      chosen = scored[0];
+    // 1. Cerca nella fascia stimata (TOP/MEDIA/SCOMMESSA) evitando squadre già usate
+    let candidates = baseRolePool.filter(p => !usedTeams.has(p.squadra) && classifyAutoTier(p, rs) === tier);
+    // 2. Fallback: stessa fascia anche se squadra già usata
+    if (candidates.length === 0) {
+      candidates = baseRolePool.filter(p => classifyAutoTier(p, rs) === tier);
+    }
+    // 3. Fallback: qualsiasi fascia nel ruolo da squadra libera
+    if (candidates.length === 0) {
+      candidates = baseRolePool.filter(p => !usedTeams.has(p.squadra));
+    }
+    // 4. Fallback estremo: qualsiasi giocatore disponibile nel ruolo
+    if (candidates.length === 0) {
+      candidates = baseRolePool;
     }
 
+    const scored = candidates.map(p => {
+      const sc = scoreCandidate(p, tier, strat, rs, ctx, hasStats);
+      return {
+        ...p,
+        locked: false,
+        tier,
+        exp: sc.exp,
+        rankScore: sc.rankScore,
+        reasons: sc.reasons
+      };
+    }).sort((a, b) => b.rankScore - a.rankScore);
+
+    const chosen = scored[0];
     if (chosen) {
       picked.push(chosen);
       usedTeams.add(chosen.squadra);
     }
   });
 
+  // Capitano: il giocatore con expected score più alto (preferendo i TOP)
   let capId = null;
   if (picked.length > 0) {
     const tops = picked.filter(p => p.tier === "TOP");
@@ -605,20 +731,28 @@ function computeIdealLineup() {
     capId = best.id;
   }
 
+  // Allenatore consigliato: premia il fattore campo (in casa) e disponibilità
   let bestCoach = null;
   if (state.includeCoach) {
     const coaches = state.players
-      .filter(p => p.ruolo === "COACH" && p.stato !== "OUT")
-      .map(c => ({
-        ...c,
-        exp: expectedScore(c),
-        rankScore: expectedScore(c) + seededJitter(c.id + "_coach", state.idealSeed) * (hasStats ? 1.2 : 6.0)
-      }))
+      .filter(p => p.ruolo === "COACH" && p.stato !== "OUT" && (strat.allowGtd || p.stato !== "GTD"))
+      .map(c => {
+        const isHome = ctx.homeTeams.some(t => teamMatchesLNP(c.squadra, t));
+        const prob = (c.prob_gioco || 0) / 100;
+        const statusPen = c.stato === "GTD" ? 0.75 : 1.0;
+        const fav = state.favTeams.has(c.squadra) || state.favPlayers.has(c.id) ? 0.5 : 0;
+        const jitter = seededJitter(c.id + "_coach_" + strat.id, state.idealSeed) * 1.6;
+        return {
+          ...c,
+          isHome,
+          rankScore: ((isHome ? 3.0 : 1.0) + fav + jitter) * prob * statusPen
+        };
+      })
       .sort((a, b) => b.rankScore - a.rankScore);
     bestCoach = coaches[0] || null;
   }
 
-  return { picked, capId, bestCoach, hasStats };
+  return { picked, capId, bestCoach, hasStats, strat };
 }
 
 // Trova un giocatore dal nome o cognome nel quintetto/tabellino partita
@@ -932,34 +1066,44 @@ function renderRoster() {
 }
 
 function renderConsigliere() {
-  const { picked, capId, bestCoach, hasStats } = computeIdealLineup();
+  const { picked, capId, bestCoach, hasStats, strat } = computeIdealLineup();
   const avail = state.players.filter(p => p.ruolo !== "COACH" && p.stato !== "OUT");
   const guards = picked.filter(p => p.ruolo === "G");
   const forwards = picked.filter(p => p.ruolo === "A");
   const centers = picked.filter(p => p.ruolo === "C");
 
   const uniqueTeams = new Set(picked.map(p => p.squadra)).size;
-  const hasCredits = picked.some(p => p.crediti !== null);
-  const totalCredits = picked.reduce((acc, p) => acc + (p.crediti || 0), 0);
 
   const renderSlot = (p) => {
     const isCap = p.id === capId;
+    const isTop = p.tier === "TOP";
     const isBet = p.tier === "SCOMMESSA";
-    const trendUp = (p.ultime_3 !== null && p.media_fpt !== null && p.ultime_3 > p.media_fpt + 1);
-    const statLabel = p.ultime_3 !== null
-      ? `${trendUp ? '📈 ' : ''}U3: ${p.ultime_3.toFixed(1)} FPT`
-      : (p.media_fpt !== null ? `${p.media_fpt.toFixed(1)} FPT` : `${p.prob_gioco}% impiego`);
-    const credLabel = p.crediti !== null ? ` • ${p.crediti} CR` : "";
+    const tierBadge = isTop
+      ? `<span class="tier-tag tier-top">🔥 TOP</span>`
+      : (isBet
+        ? `<span class="tier-tag tier-bet">💎 SCOMMESSA</span>`
+        : `<span class="tier-tag" style="background:rgba(56,189,248,0.16);color:#7dd3fc;border:1px solid rgba(56,189,248,0.35);">⚖️ MEDIA</span>`);
+
+    const fptParts = [];
+    if (p.media_fpt !== null) fptParts.push(`M: ${formatFpt(p.media_fpt)}`);
+    if (p.ultime_3 !== null) fptParts.push(`U3: ${formatFpt(p.ultime_3)}`);
+    const statLabel = fptParts.length ? fptParts.join(" • ") : `${p.prob_gioco}% impiego`;
+
+    const reasonsHtml = (p.reasons && p.reasons.length)
+      ? `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:3px;margin-top:4px;">
+          ${p.reasons.map(r => `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:6px;background:rgba(255,255,255,0.07);color:var(--muted);">${escapeHtml(r)}</span>`).join("")}
+         </div>`
+      : "";
+
     return `
       <div class="court-slot ${isCap ? 'cap' : ''}" onclick="openPlayerModal('${p.id}')">
         ${isCap ? `<div class="cap-tag">CAP x2</div>` : ""}
         <div style="font-size:11px;color:var(--muted);font-weight:700;">${p.ruolo} • ${escapeHtml(p.squadra)}</div>
         <div style="font-size:13px;font-weight:800;margin:2px 0;">${escapeHtml(p.nome)}</div>
-        <div style="font-size:11px;color:var(--accent);font-weight:800;">${statLabel}${credLabel}</div>
-        <div>
-          <span class="tier-tag ${isBet ? 'tier-bet' : 'tier-top'}">${isBet ? '💎 SCOMMESSA' : '🔥 TOP'}</span>
-        </div>
-        ${p.locked ? `<div style="font-size:10px;color:var(--blue);margin-top:2px;">🔒 Nel tuo roster</div>` : ""}
+        <div style="font-size:10px;color:var(--accent);font-weight:800;">${statLabel}</div>
+        <div style="margin-top:3px;">${tierBadge}</div>
+        ${reasonsHtml}
+        ${p.locked ? `<div style="font-size:10px;color:var(--blue);margin-top:3px;">🔒 Nel tuo roster</div>` : ""}
       </div>
     `;
   };
@@ -968,10 +1112,18 @@ function renderConsigliere() {
 
   return `
     <div class="card">
-      <div class="card-title" style="margin-bottom:4px;">⭐ Quintetto Ideale Bilanciato</div>
+      <div class="card-title" style="margin-bottom:4px;">⭐ Quintetto Ideale Intelligente</div>
       <p style="margin:0 0 12px;font-size:12px;color:var(--muted);">
-        Combina <strong>3 giocatori TOP</strong> e <strong>2 Scommesse</strong> pescando da <strong>5 squadre diverse</strong> di Serie A2, escludendo gli OUT e pesando forma recente e probabilità di impiego.
+        Stima automaticamente le fasce (<strong>Top</strong>, <strong>Media</strong>, <strong>Scommessa</strong>) dai FPT reali, incrocia <strong>fattore campo</strong>, <strong>probabili quintetti</strong> e <strong>infortuni in squadra</strong>.
       </p>
+
+      <label class="form-label">Strategia</label>
+      <div class="chips" style="margin-bottom:6px;">
+        ${Object.values(IDEAL_STRATEGIES).map(s => `
+          <button class="chip ${state.idealStrategy === s.id ? 'active' : ''}" onclick="setIdealStrategy('${s.id}')">${s.label}</button>
+        `).join("")}
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:12px;">${escapeHtml(strat.desc)}</div>
 
       <label class="form-label">Scegli il modulo</label>
       <div class="chips" style="margin-bottom:8px;">
@@ -1007,14 +1159,14 @@ function renderConsigliere() {
       <div class="card-header">
         <div>
           <div class="card-title">Campo Ideale (${state.module})</div>
-          <div class="p-sub">3 Top + 2 Scommesse • ${uniqueTeams} squadre${hasCredits ? ` • ${totalCredits} CR tot` : ''}</div>
+          <div class="p-sub">${escapeHtml(strat.mixLabel)} • ${uniqueTeams} squadre</div>
         </div>
         <button class="icon-btn" onclick="regenerateIdeal()" style="height:32px;font-size:12px;">↻ Nuova proposta</button>
       </div>
 
       ${!hasStats ? `
         <div style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:10px;padding:8px 10px;font-size:11px;color:#bae6fd;margin-bottom:10px;">
-          💡 Nel Google Foglio la colonna <strong>media_fpt</strong> è ancora vuota: l'algoritmo bilancia comunque 5 squadre diverse tra i giocatori disponibili. Appena inserisci le medie (o la colonna opzionale <em>ultime_3</em>), le scommesse si baseranno anche sul trend delle ultime gare.
+          💡 Medie FPT non ancora presenti: l'algoritmo usa comunque fattore campo, probabili quintetti e disponibilità.
         </div>
       ` : ""}
 
@@ -1025,13 +1177,16 @@ function renderConsigliere() {
       </div>
 
       ${bestCoach ? `
-        <div style="margin-top:12px;padding:10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+        <div onclick="openPlayerModal('${bestCoach.id}')" style="cursor:pointer;margin-top:12px;padding:10px;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
           <div>
             <span class="badge b-COACH">COACH</span>
             <strong style="margin-left:6px;font-size:14px;">${escapeHtml(bestCoach.nome)}</strong>
-            <div class="p-sub">${escapeHtml(bestCoach.squadra)}</div>
+            <div class="p-sub">${escapeHtml(bestCoach.squadra)}${bestCoach.isHome ? ' • 🏠 In casa' : ''}</div>
           </div>
-          <div class="p-fpt">${bestCoach.media_fpt !== null ? bestCoach.media_fpt.toFixed(1) + ' FPT' : 'TIT'}</div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="p-prob">${bestCoach.prob_gioco}%</span>
+            <span class="badge b-${bestCoach.stato}">${bestCoach.stato}</span>
+          </div>
         </div>
       ` : ""}
     </div>
@@ -1157,6 +1312,12 @@ function renderPlayerRow(p, showNotes) {
 }
 
 // Azioni Consigliere
+function setIdealStrategy(stratId) {
+  if (!IDEAL_STRATEGIES[stratId]) return;
+  state.idealStrategy = stratId;
+  localStorage.setItem("flnp_strategy", stratId);
+  render();
+}
 function setModule(mod) {
   state.module = mod;
   localStorage.setItem("flnp_module", mod);
