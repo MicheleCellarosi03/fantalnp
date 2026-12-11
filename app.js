@@ -91,9 +91,23 @@ function parseCSV(text) {
 }
 
 function parseNum(val, fallback = 0) {
-  if (val === undefined || val === null || val === "") return fallback;
-  const n = parseFloat(String(val).replace(",", "."));
-  return isNaN(n) ? fallback : n;
+  if (val === undefined || val === null) return fallback;
+  const cleaned = String(val)
+    .trim()
+    .replace(/[\u2212\u2013\u2014]/g, "-")
+    .replace(/\s+/g, "")
+    .replace(",", ".");
+  if (cleaned === "" || cleaned === "-" || cleaned === "—" || cleaned.toLowerCase() === "n/a") return fallback;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return fallback;
+  return Object.is(n, -0) ? 0 : n;
+}
+
+function formatFpt(val, withUnit = false) {
+  if (val === null || val === undefined || !Number.isFinite(val)) return "—";
+  const normalized = Object.is(val, -0) || Math.abs(val) < 0.05 ? 0 : val;
+  const txt = normalized.toFixed(1);
+  return withUnit ? `${txt} FPT` : txt;
 }
 
 async function fetchCSV(url) {
@@ -128,8 +142,8 @@ async function loadAllData(forceToast = false) {
           nome: r.nome,
           squadra: r.squadra,
           ruolo: (r.ruolo || "G").toUpperCase(),
-          media_fpt: parseNum(r.media_fpt, null),
-          ultime_3: parseNum(r.ultime_3 || r.fpt_ultime || r.forma, null),
+          media_fpt: parseNum(r.media_fpt !== undefined && r.media_fpt !== "" ? r.media_fpt : (r.media_ftp ?? r.fpt ?? r.ftp), null),
+          ultime_3: parseNum(r.ultime_3 !== undefined && r.ultime_3 !== "" ? r.ultime_3 : (r.u3 ?? r.fpt_ultime ?? r.forma), null),
           crediti: parseNum(r.crediti || r.cr, null),
           stato,
           prob_gioco: parseNum(r.prob_gioco, defaultProb),
@@ -1071,7 +1085,12 @@ function renderStats() {
 
   list = [...list].sort((a, b) => {
     if (isCoach) return a.nome.localeCompare(b.nome);
-    if (state.statsSort === "fpt") return (b.media_fpt ?? -1) - (a.media_fpt ?? -1);
+    if (state.statsSort === "fpt") {
+      const av = (a.media_fpt !== null && Number.isFinite(a.media_fpt)) ? a.media_fpt : -Infinity;
+      const bv = (b.media_fpt !== null && Number.isFinite(b.media_fpt)) ? b.media_fpt : -Infinity;
+      if (bv !== av) return bv - av;
+      return a.nome.localeCompare(b.nome);
+    }
     if (state.statsSort === "prob") return b.prob_gioco - a.prob_gioco;
     return a.nome.localeCompare(b.nome);
   });
@@ -1106,9 +1125,9 @@ function renderStats() {
 }
 
 function renderPlayerRow(p, showNotes) {
-  const fptTxt = p.ultime_3 !== null
-    ? `U3: ${p.ultime_3.toFixed(1)}`
-    : (p.media_fpt !== null ? `${p.media_fpt.toFixed(1)} FPT` : "—");
+  const hasFpt = p.media_fpt !== null && Number.isFinite(p.media_fpt);
+  const fptTxt = hasFpt ? formatFpt(p.media_fpt, true) : "—";
+  const fptColor = hasFpt && p.media_fpt < 0 ? "color:var(--red);" : "";
   const subRight = p.crediti !== null
     ? `${p.crediti} CR • ${p.prob_gioco}%`
     : `${p.prob_gioco}% impiego`;
@@ -1127,7 +1146,7 @@ function renderPlayerRow(p, showNotes) {
       </div>
       <div class="p-right">
         <div>
-          <div class="p-fpt">${fptTxt}</div>
+          <div class="p-fpt" style="${fptColor}">${fptTxt}</div>
           <div class="p-prob">${subRight}</div>
         </div>
         <span class="badge b-${p.stato}">${p.stato}</span>
@@ -1174,8 +1193,8 @@ function openPlayerModal(id) {
       <button class="close-btn" onclick="closeModal('playerModal')">✕</button>
     </div>
     <div class="summary-grid">
-      <div class="stat-box"><div class="stat-val" style="color:var(--accent)">${p.media_fpt !== null ? p.media_fpt.toFixed(1) : '—'}</div><div class="stat-lbl">Media FPT</div></div>
-      <div class="stat-box"><div class="stat-val" style="color:var(--blue)">${p.ultime_3 !== null ? p.ultime_3.toFixed(1) : '—'}</div><div class="stat-lbl">Forma (Ultime 3)</div></div>
+      <div class="stat-box"><div class="stat-val" style="color:${p.media_fpt !== null && p.media_fpt < 0 ? 'var(--red)' : 'var(--accent)'}">${formatFpt(p.media_fpt)}</div><div class="stat-lbl">Media FPT</div></div>
+      <div class="stat-box"><div class="stat-val" style="color:${p.ultime_3 !== null && p.ultime_3 < 0 ? 'var(--red)' : 'var(--blue)'}">${formatFpt(p.ultime_3)}</div><div class="stat-lbl">U3 (Ultime 3)</div></div>
       <div class="stat-box"><div class="stat-val"><span class="badge b-${p.stato}">${p.stato}</span></div><div class="stat-lbl">${p.prob_gioco}% Impiego</div></div>
     </div>
     ${p.crediti !== null ? `
