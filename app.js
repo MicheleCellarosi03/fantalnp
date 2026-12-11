@@ -1125,7 +1125,8 @@ function renderStats() {
 }
 
 function renderPlayerRow(p, showNotes) {
-  const hasFpt = p.media_fpt !== null && Number.isFinite(p.media_fpt);
+  const isCoach = p.ruolo === "COACH";
+  const hasFpt = !isCoach && p.media_fpt !== null && Number.isFinite(p.media_fpt);
   const fptTxt = hasFpt ? formatFpt(p.media_fpt, true) : "—";
   const fptColor = hasFpt && p.media_fpt < 0 ? "color:var(--red);" : "";
   const subRight = p.crediti !== null
@@ -1138,7 +1139,7 @@ function renderPlayerRow(p, showNotes) {
         <div style="min-width:0;">
           <div class="p-name">${escapeHtml(p.nome)}</div>
           <div class="p-sub">
-            <span class="badge ${p.ruolo === 'COACH' ? 'b-COACH' : 'b-role'}" style="padding:1px 5px;font-size:10px;">${p.ruolo}</span>
+            <span class="badge ${isCoach ? 'b-COACH' : 'b-role'}" style="padding:1px 5px;font-size:10px;">${p.ruolo}</span>
             ${escapeHtml(p.squadra)}
             ${showNotes && p.note_fisiche ? ` • <span style="color:#fca5a5">${escapeHtml(p.note_fisiche)}</span>` : ""}
           </div>
@@ -1146,7 +1147,7 @@ function renderPlayerRow(p, showNotes) {
       </div>
       <div class="p-right">
         <div>
-          <div class="p-fpt" style="${fptColor}">${fptTxt}</div>
+          ${!isCoach ? `<div class="p-fpt" style="${fptColor}">${fptTxt}</div>` : ""}
           <div class="p-prob">${subRight}</div>
         </div>
         <span class="badge b-${p.stato}">${p.stato}</span>
@@ -1183,6 +1184,7 @@ function removeLockedPlayer(id) {
 function openPlayerModal(id) {
   const p = state.players.find(x => x.id === id);
   if (!p) return;
+  const isCoach = p.ruolo === "COACH";
   const body = document.getElementById("playerModalBody");
   body.innerHTML = `
     <div class="modal-head">
@@ -1192,11 +1194,17 @@ function openPlayerModal(id) {
       </div>
       <button class="close-btn" onclick="closeModal('playerModal')">✕</button>
     </div>
-    <div class="summary-grid">
-      <div class="stat-box"><div class="stat-val" style="color:${p.media_fpt !== null && p.media_fpt < 0 ? 'var(--red)' : 'var(--accent)'}">${formatFpt(p.media_fpt)}</div><div class="stat-lbl">Media FPT</div></div>
-      <div class="stat-box"><div class="stat-val" style="color:${p.ultime_3 !== null && p.ultime_3 < 0 ? 'var(--red)' : 'var(--blue)'}">${formatFpt(p.ultime_3)}</div><div class="stat-lbl">U3 (Ultime 3)</div></div>
-      <div class="stat-box"><div class="stat-val"><span class="badge b-${p.stato}">${p.stato}</span></div><div class="stat-lbl">${p.prob_gioco}% Impiego</div></div>
-    </div>
+    ${isCoach ? `
+      <div class="summary-grid" style="grid-template-columns:1fr;">
+        <div class="stat-box"><div class="stat-val"><span class="badge b-${p.stato}">${p.stato}</span></div><div class="stat-lbl">${p.prob_gioco}% Impiego</div></div>
+      </div>
+    ` : `
+      <div class="summary-grid">
+        <div class="stat-box"><div class="stat-val" style="color:${p.media_fpt !== null && p.media_fpt < 0 ? 'var(--red)' : 'var(--accent)'}">${formatFpt(p.media_fpt)}</div><div class="stat-lbl">Media FPT</div></div>
+        <div class="stat-box"><div class="stat-val" style="color:${p.ultime_3 !== null && p.ultime_3 < 0 ? 'var(--red)' : 'var(--blue)'}">${formatFpt(p.ultime_3)}</div><div class="stat-lbl">U3 (Ultime 3)</div></div>
+        <div class="stat-box"><div class="stat-val"><span class="badge b-${p.stato}">${p.stato}</span></div><div class="stat-lbl">${p.prob_gioco}% Impiego</div></div>
+      </div>
+    `}
     ${p.crediti !== null ? `
       <div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:13px;">
         <span style="color:var(--muted);font-weight:700;">Costo FantaLNP</span>
