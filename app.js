@@ -788,17 +788,54 @@ function render() {
   else if (state.tab === "stats") root.innerHTML = renderStats();
 }
 
-function renderQuartersBar(m) {
-  const quarti = Array.isArray(m.quarti) ? m.quarti : [];
-  const isLive = m.stato_partita === "live";
-  if (quarti.length === 0 && !isLive) return "";
+function parsePeriodNumber(periodStr) {
+  const s = String(periodStr || "").trim().toUpperCase();
+  if (!s) return null;
+  const qm = s.match(/^([1-4])[°º]?\s*(?:Q|QUARTO)?$/);
+  if (qm) return parseInt(qm[1], 10);
+  const ot = s.match(/^(?:OT|SUPP|SUPPLEMENTARE)\s*(\d*)$/);
+  if (ot) return 4 + (ot[1] ? parseInt(ot[1], 10) : 1);
+  return null;
+}
 
-  const totalCols = Math.max(4, quarti.length);
+// Controllo di coerenza sui dati live: evita quarti/orari incoerenti
+function validateLiveMatchMeta(m) {
+  const quarti = Array.isArray(m.quarti) ? m.quarti.filter(Boolean) : [];
+  let pNum = parsePeriodNumber(m.period);
+  let clock = String(m.clock || "").trim();
+
+  // Verifica formato cronometro (00:00 .. 10:00 in Serie A2)
+  if (clock && !/^(?:0?\d|10):[0-5]\d$/.test(clock)) {
+    clock = "";
+  }
+
+  // Controllo coerenza tra numero di parziali presenti e quarto dichiarato
+  if (pNum !== null && quarti.length > 0) {
+    // Se ci sono N parziali, il quarto attivo può essere solo N o N+1
+    if (pNum < quarti.length || pNum > quarti.length + 1) {
+      pNum = quarti.length;
+      clock = "";
+    }
+  } else if (pNum === null && quarti.length > 0) {
+    pNum = quarti.length;
+  }
+
+  const label = pNum !== null ? (pNum <= 4 ? `${pNum}°Q` : `OT${pNum - 4}`) : "";
+  return { pNum, label, clock, quarti };
+}
+
+function renderQuartersBar(m) {
+  const isLive = m.stato_partita === "live";
+  const { pNum, quarti } = validateLiveMatchMeta(m);
+  if (quarti.length === 0) return "";
+
+  const totalCols = Math.max(4, quarti.length, pNum || 0);
+  const activeIdx = isLive && pNum !== null ? pNum - 1 : -1;
   const cols = [];
   for (let i = 0; i < totalCols; i++) {
     const lbl = i < 4 ? `${i + 1}°Q` : `OT${i - 3}`;
     const val = quarti[i] ? quarti[i].replace(/\s*-\s*/, " - ") : "—";
-    const isCurrent = isLive && i === Math.max(0, quarti.length - 1);
+    const isCurrent = isLive && i === activeIdx;
     cols.push(`
       <div style="text-align:center;padding:5px 4px;border-radius:8px;background:var(--bg);border:1px solid ${isCurrent ? 'rgba(239,68,68,0.65)' : 'var(--border)'};">
         <div style="font-size:9px;font-weight:800;color:${isCurrent ? '#f87171' : 'var(--muted)'};letter-spacing:0.3px;">${lbl}</div>
@@ -909,7 +946,8 @@ function renderGiornata() {
     const isLive = m.stato_partita === "live";
     const hasOfficialRosters = (m.roster_casa && m.roster_casa.length > 0) || (m.roster_trasferta && m.roster_trasferta.length > 0);
     const hasQuintetti = (m.quintetto_casa && m.quintetto_casa.length > 0) || (m.quintetto_trasferta && m.quintetto_trasferta.length > 0);
-    const liveParts = [m.period, m.clock].filter(Boolean);
+    const liveMeta = validateLiveMatchMeta(m);
+    const liveParts = [liveMeta.label, liveMeta.clock].filter(Boolean);
     const liveSubLabel = isLive
       ? `🔴 LIVE${liveParts.length ? " • " + escapeHtml(liveParts.join(" ")) : ""}`
       : "FINALE";
